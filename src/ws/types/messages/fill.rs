@@ -15,6 +15,8 @@ pub struct WsFill {
     #[deprecated(note = "use outcome_side and book_side instead")]
     #[serde(default)]
     pub side: Option<YesNo>,
+    /// Legacy action. `sell_partial`, `sell_to_close` and the empty string the
+    /// exchange emits for an unknown action decode as [`BuySell::Unknown`].
     #[deprecated(note = "use outcome_side and book_side instead")]
     #[serde(default)]
     pub action: Option<BuySell>,
@@ -56,6 +58,8 @@ pub struct WsFillRef<'a> {
     #[deprecated(note = "use outcome_side and book_side instead")]
     #[serde(default)]
     pub side: Option<YesNo>,
+    /// Legacy action. `sell_partial`, `sell_to_close` and the empty string the
+    /// exchange emits for an unknown action decode as [`BuySell::Unknown`].
     #[deprecated(note = "use outcome_side and book_side instead")]
     #[serde(default)]
     pub action: Option<BuySell>,
@@ -136,6 +140,18 @@ mod tests {
         let fill: WsFill = serde_json::from_str(json).unwrap();
         assert!(matches!(fill.side, Some(YesNo::No)));
         assert!(matches!(fill.action, Some(BuySell::Buy)));
+
+        // The legacy action enum also publishes sell_partial, sell_to_close and "".
+        for action in ["sell_partial", "sell_to_close", ""] {
+            let json = json.replace(r#""action":"buy""#, &format!(r#""action":"{action}""#));
+            let fill: WsFill = serde_json::from_str(&json).unwrap();
+            assert!(matches!(fill.action, Some(BuySell::Unknown)), "{action}");
+            let fill: WsFillRef<'_> = serde_json::from_str(&json).unwrap();
+            assert!(matches!(fill.action, Some(BuySell::Unknown)), "{action}");
+        }
+        let sell = json.replace(r#""action":"buy""#, r#""action":"sell""#);
+        let fill: WsFill = serde_json::from_str(&sell).unwrap();
+        assert!(matches!(fill.action, Some(BuySell::Sell)));
     }
 
     #[test]

@@ -49,6 +49,15 @@ pub enum SettlementStatusFilter {
     All,
 }
 
+/// Ordering of the event groups `GET /portfolio/positions` paginates by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PositionsSortBy {
+    /// Ascending event ticker.
+    EventTicker,
+}
+
 /// GET /portfolio/positions query params
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GetPositionsParams {
@@ -76,6 +85,9 @@ pub struct GetPositionsParams {
     pub subaccount: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settlement_status: Option<SettlementStatusFilter>,
+    /// Omit for the default ordering. Keep it unchanged while paginating.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort_by: Option<PositionsSortBy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exchange_index: Option<i32>,
 }
@@ -103,6 +115,10 @@ pub struct MarketPosition {
     pub realized_pnl_dollars: FixedPointDollars,
     pub fees_paid_dollars: FixedPointDollars,
     pub last_updated_ts: String,
+    /// Whether netting applies to this position's event. Fixed at the
+    /// subaccount's first order in the event, so it can differ from the
+    /// subaccount's current netting setting.
+    pub netting_enabled: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -310,6 +326,9 @@ pub struct IntraExchangeInstanceTransferResponse {
 pub enum IntraExchangeInstanceTransferStatus {
     Pending,
     Complete,
+    /// Refused after it was requested: the amount returns to the source
+    /// balance and never reaches the destination.
+    Failed,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -960,8 +979,12 @@ mod tests {
             transfer.status,
             IntraExchangeInstanceTransferStatus::Complete
         );
+        let mut failed = value.clone();
+        failed["status"] = json!("failed");
+        let transfer: IntraExchangeInstanceTransfer = serde_json::from_value(failed).unwrap();
+        assert_eq!(transfer.status, IntraExchangeInstanceTransferStatus::Failed);
         let mut bad = value;
-        bad["status"] = json!("failed");
+        bad["status"] = json!("reversed");
         assert!(serde_json::from_value::<IntraExchangeInstanceTransfer>(bad).is_err());
     }
 }

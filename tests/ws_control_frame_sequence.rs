@@ -300,6 +300,14 @@ fn published_feed_and_batch_events_dispatch_in_all_decode_paths() {
             r#"{"underlying_tickers":["Metal.XAU/USD"]}"#,
         ),
         (
+            "ebattle_scores",
+            r#"{"event_id":"EVT","match_id":"milestone-1","received_at":101,"data":"{}"}"#,
+        ),
+        (
+            "ebattle_scores_matchlist",
+            r#"{"match_ids":["milestone-1","milestone-2"]}"#,
+        ),
+        (
             "rfq_batch_created",
             r#"{"id":"batch","creator_id":"creator","created_ts":"2024-12-01T10:00:00Z","legs":[],"rfqs":[]}"#,
         ),
@@ -341,6 +349,10 @@ fn published_feed_and_batch_events_dispatch_in_all_decode_paths() {
             WsMessageV2::Data(WsDataMessageV2::PythValueUnderlyingList { .. }) => {
                 "pyth_value_underlying_list"
             }
+            WsMessageV2::Data(WsDataMessageV2::EbattleScores { .. }) => "ebattle_scores",
+            WsMessageV2::Data(WsDataMessageV2::EbattleScoresMatchlist { .. }) => {
+                "ebattle_scores_matchlist"
+            }
             WsMessageV2::Data(WsDataMessageV2::Communications { msg, .. }) => match msg {
                 WsCommunications::RfqBatchCreated(_) => "rfq_batch_created",
                 WsCommunications::RfqBatchDeleted(_) => "rfq_batch_deleted",
@@ -375,6 +387,67 @@ fn published_feed_and_batch_events_dispatch_in_all_decode_paths() {
             assert_eq!(message.sequence(), Some(23));
             assert_eq!(message.sending_ts_ms(), Some(1234));
         }
+    }
+}
+
+#[test]
+fn ebattle_scores_payloads_borrow_and_require_every_published_field() {
+    use kalshi_fast::{WsDataMessageRef, WsDataMessageV2};
+
+    let frame = br#"{"type":"ebattle_scores","sid":4,"seq":5,"sending_ts_ms":6,"msg":{"event_id":"EVT","match_id":"milestone-1","received_at":101,"data":"{}"}}"#;
+    let borrowed = WsMessageRef::from_bytes(frame).unwrap();
+    match &borrowed {
+        WsMessageRef::Data(WsDataMessageRef::EbattleScores { msg, .. }) => {
+            for value in [&msg.event_id, &msg.match_id, &msg.data] {
+                assert!(matches!(value, std::borrow::Cow::Borrowed(_)));
+            }
+            assert_eq!(msg.received_at, 101);
+        }
+        other => panic!("expected eBattle scores, got {other:?}"),
+    }
+    match borrowed.into_owned().unwrap() {
+        WsMessageV2::Data(WsDataMessageV2::EbattleScores { sid, seq, msg, .. }) => {
+            assert_eq!((sid, seq), (Some(4), Some(5)));
+            assert_eq!(msg.event_id, "EVT");
+            assert_eq!(msg.match_id, "milestone-1");
+            assert_eq!(msg.data, "{}");
+        }
+        other => panic!("expected owned eBattle scores, got {other:?}"),
+    }
+
+    for missing in ["event_id", "match_id", "received_at", "data"] {
+        let mut msg =
+            serde_json::json!({"event_id":"EVT","match_id":"m","received_at":1,"data":"{}"});
+        msg.as_object_mut().unwrap().remove(missing);
+        let frame =
+            serde_json::json!({"type":"ebattle_scores","sid":1,"seq":2,"msg":msg}).to_string();
+        assert!(
+            WsMessageV2::from_bytes(frame.as_bytes()).is_err(),
+            "{missing}"
+        );
+        assert!(
+            WsMessageRef::from_bytes(frame.as_bytes()).is_err(),
+            "{missing}"
+        );
+    }
+    let empty = br#"{"type":"ebattle_scores_matchlist","sid":1,"seq":2,"msg":{}}"#;
+    assert!(WsMessageV2::from_bytes(empty).is_err());
+    assert!(WsMessageRef::from_bytes(empty).is_err());
+
+    let ack = br#"{"type":"ok","id":3,"sid":4,"seq":7,"msg":{"match_ids":["all"]}}"#;
+    let borrowed = WsMessageRef::from_bytes(ack).unwrap();
+    match &borrowed {
+        WsMessageRef::Ok { msg: Some(msg), .. } => {
+            assert!(matches!(
+                &msg.match_ids.as_ref().unwrap()[0],
+                std::borrow::Cow::Borrowed("all")
+            ));
+        }
+        other => panic!("expected match acknowledgement, got {other:?}"),
+    }
+    match borrowed.into_owned().unwrap() {
+        WsMessageV2::Ok { msg: Some(msg), .. } => assert_eq!(msg.match_ids.unwrap(), ["all"]),
+        other => panic!("expected owned match acknowledgement, got {other:?}"),
     }
 }
 

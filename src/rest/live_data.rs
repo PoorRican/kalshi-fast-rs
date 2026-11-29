@@ -22,6 +22,12 @@ pub struct GetIncentiveProgramsParams {
     pub incentive_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub incentive_description: Option<String>,
+    /// Filter to one series' incentives.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series_ticker: Option<String>,
+    /// Filter to one event's incentives. A perpetual's incentives belong to no event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_ticker: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,6 +47,11 @@ pub struct IncentiveProgram {
     pub id: String,
     pub market_id: Option<String>,
     pub market_ticker: Option<String>,
+    #[serde(default)]
+    pub series_ticker: Option<String>,
+    /// Empty for a perpetual.
+    #[serde(default)]
+    pub event_ticker: Option<String>,
     pub incentive_type: String,
     pub incentive_description: String,
     pub start_date: String,
@@ -55,6 +66,45 @@ pub struct IncentiveProgram {
     pub max_reward_per_account: Option<i64>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// A recurring incentive schedule that has not ended. It is anticipated, not
+/// promised, unless `all_markets` is true.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct IncentiveSchedule {
+    pub series_ticker: String,
+    pub series_title: String,
+    pub series_category: String,
+    /// Empty when the schedule covers the whole series.
+    pub event_ticker: String,
+    /// Empty when the schedule covers the whole series.
+    pub event_title: String,
+    /// `liquidity` or `volume`.
+    pub incentive_type: String,
+    /// The publishing job; with series, event and type it identifies the schedule.
+    pub source: String,
+    /// Per-market reward per window, in centi-cents.
+    pub reward: i64,
+    /// Days per window; 0 rewards each market once, up to its close.
+    pub window_days: i32,
+    #[serde(default)]
+    pub discount_factor_bps: Option<i32>,
+    #[serde(default)]
+    pub target_size_fp: Option<FixedPointCount>,
+    /// Exclusive end; `None` when the schedule has no end.
+    #[serde(default)]
+    pub ends: Option<String>,
+    pub description: String,
+    /// Whether the terms are promised to every covered market, including
+    /// markets listed later.
+    pub all_markets: bool,
+    pub posted_ts: String,
+    pub updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetIncentiveSchedulesResponse {
+    pub schedules: Vec<IncentiveSchedule>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -257,6 +307,21 @@ impl KalshiRestClient {
             Method::GET,
             &path,
             Some(&params),
+            Option::<&()>::None,
+            false,
+        )
+        .await
+    }
+
+    /// Recurring incentive schedules that have not ended. Public.
+    pub async fn get_incentive_schedules(
+        &self,
+    ) -> Result<GetIncentiveSchedulesResponse, KalshiError> {
+        let path = Self::full_path("/incentive_schedules");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
             Option::<&()>::None,
             false,
         )
@@ -517,6 +582,47 @@ mod tests {
         assert_eq!(calibration.city_reference_c, -0.123456789);
         assert_eq!(calibration.stations[0].weight, 0.333333333);
         assert_eq!(calibration.stations[0].offset_c, -0.7654321);
+    }
+
+    #[test]
+    fn incentive_programs_and_schedules_carry_series_and_event() {
+        let program: IncentiveProgram = serde_json::from_str(
+            r#"{
+                "id": "p", "market_id": "m", "market_ticker": "KXPNPDIR-28-EQ",
+                "series_ticker": "KXPNPDIR", "event_ticker": "KXPNPDIR-28",
+                "incentive_type": "liquidity", "incentive_description": "",
+                "start_date": "2026-12-06T05:00:00Z", "end_date": "2026-12-13T05:00:00Z",
+                "period_reward": 3500000, "paid_out": false
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(program.series_ticker.as_deref(), Some("KXPNPDIR"));
+        assert_eq!(program.event_ticker.as_deref(), Some("KXPNPDIR-28"));
+        assert!(program.extra.is_empty());
+
+        let schedules: GetIncentiveSchedulesResponse = serde_json::from_str(
+            r#"{"schedules": [{
+                "all_markets": false, "description": "Expected to continue; not promised",
+                "discount_factor_bps": 5000, "ends": null,
+                "event_ticker": "", "event_title": "", "incentive_type": "liquidity",
+                "posted_ts": "2026-11-23T15:11:13.403417Z", "reward": 1000000,
+                "series_category": "Elections", "series_ticker": "CONTROLS",
+                "series_title": "Senate winner", "source": "series_lip_recurring_events",
+                "updated_ts": "2026-11-29T15:11:17.948773Z", "window_days": 7
+            }]}"#,
+        )
+        .unwrap();
+        let schedule = &schedules.schedules[0];
+        assert_eq!(schedule.ends, None);
+        assert_eq!(schedule.target_size_fp, None);
+        assert_eq!(schedule.window_days, 7);
+
+        let query = serde_json::to_value(GetIncentiveProgramsParams {
+            series_ticker: Some("KXPNPDIR".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(query, serde_json::json!({"series_ticker": "KXPNPDIR"}));
     }
 
     #[test]

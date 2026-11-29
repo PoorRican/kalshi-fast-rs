@@ -290,6 +290,18 @@ fn get_events_params_serializes_correctly() {
 }
 
 #[test]
+fn get_positions_params_serializes_sort_by_only_when_set() {
+    let default = serde_json::to_value(GetPositionsParams::default()).unwrap();
+    assert!(default.get("sort_by").is_none());
+    let sorted = serde_json::to_value(GetPositionsParams {
+        sort_by: Some(kalshi_fast::PositionsSortBy::EventTicker),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(sorted["sort_by"], "event_ticker");
+}
+
+#[test]
 fn get_positions_params_serializes_count_filter_csv() {
     let params = GetPositionsParams {
         count_filter: Some(vec![
@@ -764,7 +776,8 @@ fn get_positions_response_deserializes() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": true
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -780,6 +793,7 @@ fn get_positions_response_deserializes() {
     let resp: kalshi_fast::GetPositionsResponse = serde_json::from_str(json).unwrap();
     assert_eq!(resp.market_positions.len(), 1);
     assert_eq!(resp.market_positions[0].position_fp, "5.00");
+    assert!(resp.market_positions[0].netting_enabled);
     assert_eq!(resp.event_positions.len(), 1);
     assert_eq!(resp.cursor, Some("abc123".into()));
 }
@@ -795,7 +809,8 @@ fn positions_page_from_response() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": true
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -1284,11 +1299,21 @@ fn get_api_keys_response_deserializes_typed() {
             "api_key_id": "key-1",
             "name": "test key",
             "scopes": ["read", "write"]
+        }, {
+            "api_key_id": "key-2",
+            "name": "typed key",
+            "key_type": "ed25519",
+            "scopes": ["read"]
         }]
     }"#;
 
     let resp: kalshi_fast::GetApiKeysResponse = serde_json::from_str(json).unwrap();
-    assert_eq!(resp.api_keys.len(), 1);
+    assert_eq!(resp.api_keys.len(), 2);
+    assert_eq!(resp.api_keys[0].key_type, None);
+    assert_eq!(
+        resp.api_keys[1].key_type,
+        Some(kalshi_fast::ApiKeyType::Ed25519)
+    );
     assert_eq!(resp.api_keys[0].api_key_id, "key-1");
     assert_eq!(resp.api_keys[0].scopes, vec!["read", "write"]);
 }

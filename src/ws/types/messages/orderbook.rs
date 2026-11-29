@@ -38,8 +38,12 @@ where
 #[derive(Debug, Clone, Deserialize)]
 pub struct WsOrderbookSnapshot {
     pub market_ticker: String,
+    /// Market UUID. Empty for a market with no recorded change (for example a
+    /// new market without an order yet); identify it by `market_ticker`. The
+    /// first delta for the market carries its `market_id`.
     pub market_id: String,
-    /// Exchange clock. Captured older frames can omit this field.
+    /// Exchange clock of the newest included change, or 0 if the market has no
+    /// recorded change. Captured older frames can omit this field.
     pub clock: Option<i64>,
     /// Price levels: (price_dollars, quantity_fp) - fully fixed-point
     #[serde(default)]
@@ -161,6 +165,19 @@ impl<'a> WsOrderbookDeltaRef<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ws_orderbook_snapshot_without_recorded_change_has_empty_id_and_zero_clock() {
+        let json = r#"{"market_ticker":"NEW","market_id":"","clock":0}"#;
+        let owned: WsOrderbookSnapshot = serde_json::from_str(json).unwrap();
+        assert_eq!(owned.market_ticker, "NEW");
+        assert_eq!(owned.market_id, "");
+        assert_eq!(owned.clock, Some(0));
+        assert!(owned.yes_dollars_fp.is_empty() && owned.no_dollars_fp.is_empty());
+        let borrowed: WsOrderbookSnapshotRef<'_> = serde_json::from_str(json).unwrap();
+        assert_eq!(borrowed.market_id, "");
+        assert_eq!(borrowed.clock, Some(0));
+    }
 
     #[test]
     fn ws_orderbook_delta_side_parse() {

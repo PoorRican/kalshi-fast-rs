@@ -16,10 +16,16 @@ AsyncAPI `info.version`; the snapshot date matters.
   Deprecated unnested quote-detail aliases are deliberately replaced by the
   canonical RFQ-scoped operations; retired order mutations, announcements and
   multivariate lookups are removed rather than shimmed.
-- The November 2 snapshot includes November 5 and TBD changelog entries.
-  Published parsing/subscription support is not evidence of their live rollout.
+- Snapshots can include future-dated, TBD and "not live yet" changelog entries
+  (on-request concert markets and the stock disclosure confirmation as of
+  November 29). Published parsing/subscription support is not evidence of
+  their live rollout.
   [Settlement floors](https://docs.kalshi.com/getting_started/settlement_bounds.md)
   are explicitly not live yet; their metadata does not authorize floor trading.
+- The changelog page labels entries by release week while the RSS feed carries
+  publication dates, and the RSS holds only the newest entries. The
+  `Validated through changelog` watermark is an RSS publication date; map
+  older entries from the page.
 
 ## Intentional parsing distinctions
 
@@ -61,8 +67,20 @@ AsyncAPI `info.version`; the snapshot date matters.
   `#[deprecated]`, even where the spec lists them as required, so their eventual
   removal is not a second break. Perps ignores `exchange_index`; order groups can
   hold orders on any Perps market.
-- Fill/order-only `warp-ws` hosts are documented in prose, not the AsyncAPI;
-  `KalshiEnvironment::warp_ws_url()` is a convenience, not a spec-derived value.
+- The per-user `user-ws` hosts (`fill` and `user_orders`) are documented in
+  prose, not the AsyncAPI; `KalshiEnvironment::user_ws_url()` is a convenience,
+  not a spec-derived value. The `warp-ws` hosts they replace still work, so
+  their helpers remain as `#[deprecated]` rather than being removed.
+- Required-but-conditional fields are `Option`: Perps `settled_funds` is
+  omitted for subaccount-restricted keys; `subaccount_number` on funding and
+  corporate action payment entries is required but nullable; a Perps
+  `exchange_status` message carries `trading_active` or `exchange_active`,
+  not necessarily both. Fields the specs newly require without condition
+  (`netting_enabled`, `minimum_quantity`, `is_block_trade`) are not optional,
+  so a payload without them fails to decode.
+- Response enums without an unknown fallback (for example
+  `MarginSubaccountType` and the WebSocket last-update reasons) reject values
+  Kalshi adds later; `swaps` and `SettlementBoundsCancel` arrived this way.
 
 ## Subscription semantics
 
@@ -77,6 +95,10 @@ AsyncAPI `info.version`; the snapshot date matters.
   accepts only the published 0/100/1000 millisecond options. See
   [orderbook updates](https://docs.kalshi.com/websockets/orderbook-updates.md)
   for same-SID repeated subscriptions and recovery rules.
+- `ebattle_scores` subscriptions start empty and take their match filter only
+  through `update_subscription`. Automatic resubscription replays `subscribe`
+  parameters, so after a reconnect the match filter is gone: send
+  `subscribe_matches` again to the new `sid`.
 
 ## Verification boundaries
 
@@ -87,13 +109,11 @@ and authenticated subscriptions exercise the exchange independently; offline
 tests and schema alignment do not prove production deployment or write-path
 qualification. Never use `--all-features` as an offline test command.
 
-The November 2 refresh directly exercised public demo REST market, event,
-series, multi-orderbook, trade, event-fee-change and historical-cutoff reads.
-It also replayed 45 published event-contract and 3 published margin server
-examples, plus 12 captured control/orderbook frames. Published-example replay
-is not live-feed qualification.
-
-Authenticated demo REST and WebSocket probes could not run because this
-checkout lacked `.env.test` and `test_key.pem`, with no authentication
-variables set. No order, quote, funding or administrative mutation was
-exercised; authenticated and perps runtime qualification remains separate.
+The November 29 refresh read public production REST responses for margin
+markets, margin trades, margin market schedules, incentive programs, incentive
+schedules and concert availability, and confirmed the newly required fields
+there. Demo hosts were unreachable from the refresh environment, and the
+checkout had no `.env.test` or `test_key.pem`, so no authenticated REST or
+WebSocket probe ran and no live WebSocket frame was captured. No order, quote,
+funding or administrative mutation was exercised; new WebSocket shapes are
+checked against the published schemas only.

@@ -272,12 +272,17 @@ pub enum MarginOrderReason {
 }
 
 /// How a margin subaccount is margined.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MarginSubaccountType {
     Cross,
     Isolated,
     AutoRebalance,
+    ManagedIsolated,
+    /// A cross-margined wallet for trading event contracts on the margin
+    /// exchange. Its `subaccount` is the wallet's swaps code (1 through 63),
+    /// numbered separately from the primary account and subaccounts.
+    Swaps,
 }
 // ---------------------------------------------------------------------------
 // Responses
@@ -334,6 +339,8 @@ pub struct MarginMarket {
     pub underlying_multiplier: String,
     pub tick_size: String,
     pub fractional_trading_enabled: bool,
+    /// Minimum order quantity in contracts.
+    pub minimum_quantity: String,
     /// Null for markets that trade around the clock.
     #[serde(deserialize_with = "Option::deserialize")]
     pub schedule: Option<MarginMarketSchedule>,
@@ -626,6 +633,8 @@ pub struct MarginTrade {
     pub price: String,
     pub created_time: String,
     pub taker_side: BookSide,
+    /// True if the trade was matched off-book as a block trade.
+    pub is_block_trade: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -647,7 +656,9 @@ pub struct GetMarginBalanceResponse {
         deserialize_with = "crate::types::deserialize_null_as_empty_vec"
     )]
     pub subaccount_balances: Vec<MarginSubaccountBalance>,
-    pub settled_funds: String,
+    /// Account-wide total; omitted for subaccount-restricted API keys.
+    #[serde(default)]
+    pub settled_funds: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1270,9 +1281,9 @@ impl KalshiRestClient {
 #[cfg(test)]
 mod tests {
     use super::{
-        AmendMarginOrderRequest, GetMarginOrderGroupResponse, GetMarginTradesParams,
-        MarginFundingHistoryEntry, MarginMarket, MarginPosition, MarginPriceDistribution,
-        MarginSubaccountType,
+        AmendMarginOrderRequest, GetMarginBalanceResponse, GetMarginOrderGroupResponse,
+        GetMarginTradesParams, MarginFundingHistoryEntry, MarginMarket, MarginPosition,
+        MarginPriceDistribution, MarginSubaccountType, MarginTrade,
     };
     use crate::types::BookSide;
 
@@ -1327,7 +1338,7 @@ mod tests {
             "ticker": "KXBTC", "status": "active", "title": "Bitcoin",
             "contract_size": "1", "underlying_multiplier": "1", "tick_size": "0.01",
             "fractional_trading_enabled": false, "schedule": null,
-            "market_version": 2, "funding_deadband": 0.0, "funding_cap": 0.1,
+            "minimum_quantity": "0.01", "market_version": 2, "funding_deadband": 0.0, "funding_cap": 0.1,
             "funding_limit_unit": "percentage",
             "funding_invalid_premium_handling": "exclude", "halt_sources": []
         });
@@ -1348,6 +1359,7 @@ mod tests {
             "underlying_multiplier": "1",
             "tick_size": "0.010000",
             "fractional_trading_enabled": false,
+            "minimum_quantity": "0.01",
             "schedule": {"is_open": true, "next_close_ts": 1760000000, "next_open_ts": null},
             "exchange_index": 0,
             "market_version": 2,
@@ -1364,6 +1376,7 @@ mod tests {
         assert_eq!(schedule.next_close_ts, Some(1760000000));
         assert_eq!(schedule.next_open_ts, None);
         assert_eq!(market.bid_size_fp.as_deref(), Some("2.50"));
+        assert_eq!(market.minimum_quantity, "0.01");
         assert!(!market.fractional_trading_enabled);
 
         fixture["schedule"] = serde_json::Value::Null;
@@ -1405,6 +1418,43 @@ mod tests {
             entry.subaccount_type,
             MarginSubaccountType::AutoRebalance
         ));
+    }
+
+    #[test]
+    fn subaccount_types_include_managed_isolated_and_swaps() {
+        for (wire, expected) in [
+            ("managed_isolated", MarginSubaccountType::ManagedIsolated),
+            ("swaps", MarginSubaccountType::Swaps),
+        ] {
+            let parsed: MarginSubaccountType =
+                serde_json::from_value(serde_json::json!(wire)).unwrap();
+            assert_eq!(parsed, expected);
+        }
+    }
+
+    #[test]
+    fn balance_settled_funds_is_omitted_for_subaccount_restricted_keys() {
+        let restricted: GetMarginBalanceResponse =
+            serde_json::from_value(serde_json::json!({"subaccount_balances": []})).unwrap();
+        assert_eq!(restricted.settled_funds, None);
+        let full: GetMarginBalanceResponse = serde_json::from_value(
+            serde_json::json!({"subaccount_balances": [], "settled_funds": "1.230000"}),
+        )
+        .unwrap();
+        assert_eq!(full.settled_funds.as_deref(), Some("1.230000"));
+    }
+
+    #[test]
+    fn trades_require_the_block_trade_flag() {
+        let mut trade = serde_json::json!({
+            "trade_id": "t", "ticker": "KXAAPLPERP", "count": "296.00",
+            "price": "7.1674", "created_time": "2026-11-27T17:59:58.082699Z",
+            "taker_side": "ask", "is_block_trade": false
+        });
+        let parsed: MarginTrade = serde_json::from_value(trade.clone()).unwrap();
+        assert!(!parsed.is_block_trade);
+        trade.as_object_mut().unwrap().remove("is_block_trade");
+        assert!(serde_json::from_value::<MarginTrade>(trade).is_err());
     }
 
     #[test]
