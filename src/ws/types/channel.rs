@@ -20,6 +20,12 @@ pub enum WsChannelV2 {
     #[serde(rename = "cfbenchmarks_value_5hz")]
     CfbenchmarksValue5hz,
     PythValue,
+    /// Live eSoccer/eFootball and eBasketball scores. A new subscription is
+    /// empty until `subscribe_matches` is sent via `update_subscription`.
+    /// The subscribe command carries no match filter, so a reconnect replays
+    /// the subscription but not the match selection; send
+    /// `subscribe_matches` again after resubscribing.
+    EbattleScores,
 }
 impl WsChannelV2 {
     pub fn as_str(self) -> &'static str {
@@ -37,6 +43,7 @@ impl WsChannelV2 {
             Self::CfbenchmarksValue => "cfbenchmarks_value",
             Self::CfbenchmarksValue5hz => "cfbenchmarks_value_5hz",
             Self::PythValue => "pyth_value",
+            Self::EbattleScores => "ebattle_scores",
         }
     }
 
@@ -52,6 +59,7 @@ impl WsChannelV2 {
                 | Self::CfbenchmarksValue
                 | Self::CfbenchmarksValue5hz
                 | Self::PythValue
+                | Self::EbattleScores
         )
     }
 }

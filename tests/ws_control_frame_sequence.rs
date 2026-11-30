@@ -296,6 +296,11 @@ fn published_feed_and_batch_events_dispatch_in_all_decode_paths() {
             r#"{"underlying_ticker":"Metal.XAU/USD","value_usd":"82.1","source_ts_ms":100,"received_at":101}"#,
         ),
         (
+            "ebattle_scores",
+            r#"{"event_id":"e1","match_id":"m1","received_at":101,"data":"{\"game\":\"esoccer\",\"home_score\":1}"}"#,
+        ),
+        ("ebattle_scores_matchlist", r#"{"match_ids":["m1","m2"]}"#),
+        (
             "pyth_value_underlying_list",
             r#"{"underlying_tickers":["Metal.XAU/USD"]}"#,
         ),
@@ -338,6 +343,10 @@ fn published_feed_and_batch_events_dispatch_in_all_decode_paths() {
                 "cfbenchmarks_value_5hz_indexlist"
             }
             WsMessageV2::Data(WsDataMessageV2::PythValue { .. }) => "pyth_value",
+            WsMessageV2::Data(WsDataMessageV2::EbattleScores { .. }) => "ebattle_scores",
+            WsMessageV2::Data(WsDataMessageV2::EbattleScoresMatchlist { .. }) => {
+                "ebattle_scores_matchlist"
+            }
             WsMessageV2::Data(WsDataMessageV2::PythValueUnderlyingList { .. }) => {
                 "pyth_value_underlying_list"
             }
@@ -421,6 +430,37 @@ fn feed_and_batch_strings_borrow_the_original_wire_buffer() {
             assert_borrowed_from(batch, &msg.rfq_ids[0]);
         }
         other => panic!("expected RFQ batch deletion, got {other:?}"),
+    }
+}
+
+#[test]
+fn ebattle_scores_frames_and_match_filter_ack_decode() {
+    use kalshi_fast::WsDataMessageRef;
+
+    let scores = br#"{"type":"ebattle_scores","sid":4,"seq":9,"sending_ts_ms":3,"msg":{"event_id":"e1","match_id":"m1","received_at":101,"data":"{\"status\":\"live\",\"live_data_delayed\":true}"}}"#;
+    match WsMessageRef::from_bytes(scores).unwrap() {
+        WsMessageRef::Data(WsDataMessageRef::EbattleScores { sid, seq, msg, .. }) => {
+            assert_eq!((sid, seq), (Some(4), Some(9)));
+            assert_borrowed_from(scores, &msg.match_id);
+            let state: serde_json::Value = serde_json::from_str(&msg.data).unwrap();
+            assert_eq!(state["live_data_delayed"], true);
+        }
+        other => panic!("expected eBattle scores, got {other:?}"),
+    }
+    assert!(
+        WsMessageV2::from_bytes(
+            br#"{"type":"ebattle_scores","sid":4,"seq":9,"msg":{"match_id":"m1"}}"#
+        )
+        .is_err()
+    );
+
+    let ack = br#"{"type":"ok","id":2,"sid":4,"seq":10,"msg":{"match_ids":["all"]}}"#;
+    match WsMessageV2::from_bytes(ack).unwrap() {
+        WsMessageV2::Ok { msg: Some(msg), .. } => {
+            assert_eq!(msg.match_ids.as_deref(), Some(&["all".to_string()][..]));
+            assert!(msg.market_tickers.is_none());
+        }
+        other => panic!("expected ok with match filter, got {other:?}"),
     }
 }
 

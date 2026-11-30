@@ -764,7 +764,8 @@ fn get_positions_response_deserializes() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": true
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -795,7 +796,8 @@ fn positions_page_from_response() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": true
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -1278,17 +1280,78 @@ fn get_event_response_deserializes_nested_event_markets() {
 }
 
 #[test]
+fn incentive_schedules_and_programs_match_published_shape() {
+    // Trimmed from a production GET /incentive_schedules response (2026-11-30).
+    let schedules: kalshi_fast::GetIncentiveSchedulesResponse = serde_json::from_str(
+        r#"{"schedules":[{"all_markets":false,"description":"Expected to continue; not promised",
+            "discount_factor_bps":5000,"ends":"2027-01-01T05:00:00Z","event_ticker":"CONTROLS-2028",
+            "event_title":"2028 U.S. Senate winner?","incentive_type":"liquidity",
+            "posted_ts":"2026-11-23T15:11:13.403417Z","reward":1000000,"series_category":"Elections",
+            "series_ticker":"CONTROLS","series_title":"Senate winner","source":"series_lip_recurring_events",
+            "target_size_fp":"1000.00","updated_ts":"2026-11-30T15:11:59.598795Z","window_days":7},
+           {"all_markets":true,"description":"d","ends":null,"event_ticker":"","event_title":"",
+            "incentive_type":"volume","posted_ts":"p","reward":1,"series_category":"c",
+            "series_ticker":"S","series_title":"t","source":"s","updated_ts":"u","window_days":0}]}"#,
+    )
+    .unwrap();
+    assert_eq!(schedules.schedules[0].window_days, 7);
+    assert_eq!(
+        schedules.schedules[0].ends.as_deref(),
+        Some("2027-01-01T05:00:00Z")
+    );
+    assert!(schedules.schedules[1].ends.is_none());
+    assert!(schedules.schedules[1].target_size_fp.is_none());
+
+    let programs: kalshi_fast::GetIncentiveProgramsResponse = serde_json::from_str(
+        r#"{"incentive_programs":[{"discount_factor_bps":5000,"end_date":"2026-12-07T16:00:00Z",
+            "event_ticker":"KXNBANEXTCOACH-26WAS","id":"fc6f0061","incentive_description":"series_lip",
+            "incentive_type":"liquidity","market_id":"01a227ac","market_ticker":"KXNBANEXTCOACH-26WAS-RSCH",
+            "paid_out":false,"period_reward":1000000,"series_ticker":"KXNBANEXTCOACH",
+            "start_date":"2026-11-30T16:10:50Z","target_size_fp":"1000.00"}],"next_cursor":"c"}"#,
+    )
+    .unwrap();
+    let program = &programs.incentive_programs[0];
+    assert_eq!(program.series_ticker.as_deref(), Some("KXNBANEXTCOACH"));
+    assert_eq!(
+        program.event_ticker.as_deref(),
+        Some("KXNBANEXTCOACH-26WAS")
+    );
+    assert!(program.extra.is_empty());
+
+    let params = serde_json::to_value(kalshi_fast::GetIncentiveProgramsParams {
+        series_ticker: Some("S".into()),
+        event_ticker: Some("E".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(
+        params,
+        serde_json::json!({"series_ticker":"S","event_ticker":"E"})
+    );
+}
+
+#[test]
 fn get_api_keys_response_deserializes_typed() {
     let json = r#"{
         "api_keys": [{
             "api_key_id": "key-1",
             "name": "test key",
             "scopes": ["read", "write"]
+        }, {
+            "api_key_id": "key-2",
+            "name": "ed key",
+            "key_type": "ed25519",
+            "scopes": ["read::portfolio_balance", "write::block_trade_accept"]
         }]
     }"#;
 
     let resp: kalshi_fast::GetApiKeysResponse = serde_json::from_str(json).unwrap();
-    assert_eq!(resp.api_keys.len(), 1);
+    assert_eq!(resp.api_keys.len(), 2);
+    assert_eq!(resp.api_keys[0].key_type, None);
+    assert_eq!(
+        resp.api_keys[1].key_type,
+        Some(kalshi_fast::ApiKeyType::Ed25519)
+    );
     assert_eq!(resp.api_keys[0].api_key_id, "key-1");
     assert_eq!(resp.api_keys[0].scopes, vec!["read", "write"]);
 }
