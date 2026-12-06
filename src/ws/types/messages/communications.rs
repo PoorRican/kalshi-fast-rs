@@ -26,6 +26,10 @@ pub struct WsRfqCreated {
     pub created_ts: String,
     #[serde(default)]
     pub mve_collection_ticker: Option<String>,
+    /// For an RFQ on a combo, the number of selected legs that may lose while
+    /// the combo still pays Yes; `0` is a standard combo.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub mve_selected_legs: Option<Vec<WsMveSelectedLeg>>,
     #[serde(default)]
@@ -188,6 +192,8 @@ pub struct WsRfqCreatedRef<'a> {
         deserialize_with = "super::deserialize_borrowed_option"
     )]
     pub mve_collection_ticker: Option<Cow<'a, str>>,
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default, borrow)]
     pub mve_selected_legs: Option<Vec<WsMveSelectedLegRef<'a>>>,
     #[serde(
@@ -209,6 +215,7 @@ impl<'a> WsRfqCreatedRef<'a> {
             target_cost_dollars: self.target_cost_dollars.map(Cow::into_owned),
             created_ts: self.created_ts.into_owned(),
             mve_collection_ticker: self.mve_collection_ticker.map(Cow::into_owned),
+            allowed_leg_misses: self.allowed_leg_misses,
             mve_selected_legs: self.mve_selected_legs.map(|legs| {
                 legs.into_iter()
                     .map(WsMveSelectedLegRef::into_owned)

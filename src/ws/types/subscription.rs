@@ -119,6 +119,11 @@ pub struct WsUpdateSubscriptionParamsV2 {
     pub index_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub underlying_tickers: Option<Vec<String>>,
+    /// `ebattle_scores` match IDs (Kalshi milestone IDs) to add or remove.
+    /// Required for the `subscribe_matches` / `unsubscribe_matches` actions;
+    /// use `["all"]` to select every match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_ids: Option<Vec<String>>,
 }
 
 impl WsUpdateSubscriptionParamsV2 {
@@ -149,6 +154,16 @@ pub enum WsUpdateAction {
     UnsubscribeUnderlyings,
     /// List recently observed Pyth underlyings without modifying the subscription.
     UnderlyingList,
+    /// Add `match_ids` to an `ebattle_scores` subscription.
+    ///
+    /// The `subscribe` command cannot seed matches, so this selection is not
+    /// part of the replayed subscription: after a reconnect the channel is
+    /// resubscribed empty and this action has to be sent again with the new `sid`.
+    SubscribeMatches,
+    /// Remove `match_ids` from an `ebattle_scores` subscription.
+    UnsubscribeMatches,
+    /// List match IDs seen within the past two hours without modifying the subscription.
+    Matchlist,
 }
 
 impl WsUpdateAction {
@@ -167,6 +182,14 @@ impl WsUpdateAction {
         matches!(
             self,
             Self::SubscribeUnderlyings | Self::UnsubscribeUnderlyings | Self::UnderlyingList
+        )
+    }
+
+    /// Whether this action operates on `ebattle_scores` match IDs.
+    pub fn is_match_action(self) -> bool {
+        matches!(
+            self,
+            Self::SubscribeMatches | Self::UnsubscribeMatches | Self::Matchlist
         )
     }
 }
@@ -210,6 +233,41 @@ pub(crate) fn validate_update(params: &WsUpdateSubscriptionParamsV2) -> Result<(
         .underlying_tickers
         .as_ref()
         .is_some_and(|v| !v.is_empty());
+
+    if params.action.is_match_action() {
+        // The eBattle command schema takes `sid` only.
+        if !has_sid {
+            return Err(KalshiError::InvalidParams(
+                "update_subscription: match actions require sid".to_string(),
+            ));
+        }
+        if params.market_ticker.is_some()
+            || params.market_tickers.is_some()
+            || params.market_id.is_some()
+            || params.market_ids.is_some()
+            || params.index_ids.is_some()
+            || params.underlying_tickers.is_some()
+        {
+            return Err(KalshiError::InvalidParams(
+                "update_subscription: match actions do not support market, index or underlying targets"
+                    .to_string(),
+            ));
+        }
+        if matches!(
+            params.action,
+            WsUpdateAction::SubscribeMatches | WsUpdateAction::UnsubscribeMatches
+        ) && !params.match_ids.as_ref().is_some_and(|v| !v.is_empty())
+        {
+            return Err(KalshiError::InvalidParams(
+                "update_subscription: subscribe_matches/unsubscribe_matches require match_ids"
+                    .to_string(),
+            ));
+        }
+    } else if params.match_ids.is_some() {
+        return Err(KalshiError::InvalidParams(
+            "update_subscription: match_ids requires a match action".to_string(),
+        ));
+    }
 
     if params.action.is_underlying_action() {
         if params.market_ticker.is_some()
@@ -517,6 +575,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&both).is_err());
 
@@ -531,6 +590,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&multi).is_err());
 
@@ -545,6 +605,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&valid).is_ok());
     }
@@ -562,6 +623,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_err());
     }
@@ -579,6 +641,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_err());
     }
@@ -596,6 +659,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_ok());
     }
@@ -613,6 +677,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&missing).is_err());
 
@@ -627,6 +692,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&ok).is_ok());
     }
@@ -644,6 +710,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_ok());
     }
@@ -661,6 +728,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_err());
     }
@@ -678,6 +746,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_err());
     }
@@ -746,5 +815,100 @@ mod tests {
         params.update_interval_ms = None;
         params.user_filter = Some("other".into());
         assert!(validate_subscription(&params).is_err());
+    }
+
+    /// `ebattleUpdateSubscriptionCommandPayload`: `sid` and `action` are
+    /// required, and `match_ids` is required for the two mutating actions.
+    #[test]
+    fn ebattle_commands_serialize_to_the_published_shape() {
+        use crate::ws::types::WsUpdateSubscriptionCmd;
+
+        let parse = |value: serde_json::Value| {
+            serde_json::from_value::<WsUpdateSubscriptionParamsV2>(value).unwrap()
+        };
+        // The channel description's own command.
+        let published = serde_json::json!({
+            "id": 2,
+            "cmd": "update_subscription",
+            "params": {"sid": 1, "action": "subscribe_matches", "match_ids": ["all"]}
+        });
+        let params = parse(published["params"].clone());
+        assert_eq!(params.action, WsUpdateAction::SubscribeMatches);
+        validate_update(&params).unwrap();
+        let cmd = WsUpdateSubscriptionCmd {
+            id: 2,
+            cmd: "update_subscription",
+            params,
+        };
+        assert_eq!(serde_json::to_value(&cmd).unwrap(), published);
+
+        for (action, wire) in [
+            (WsUpdateAction::SubscribeMatches, "subscribe_matches"),
+            (WsUpdateAction::UnsubscribeMatches, "unsubscribe_matches"),
+            (WsUpdateAction::Matchlist, "matchlist"),
+        ] {
+            assert!(action.is_match_action());
+            assert!(!action.is_index_action() && !action.is_underlying_action());
+            assert_eq!(serde_json::to_value(action).unwrap(), wire);
+        }
+        assert!(!WsUpdateAction::AddMarkets.is_match_action());
+        assert!(!WsUpdateAction::Indexlist.is_match_action());
+
+        let unsubscribe = parse(serde_json::json!({
+            "sid": 1, "action": "unsubscribe_matches", "match_ids": ["m1", "m2"]
+        }));
+        validate_update(&unsubscribe).unwrap();
+        assert_eq!(
+            serde_json::to_value(&unsubscribe).unwrap(),
+            serde_json::json!({"sid": 1, "action": "unsubscribe_matches", "match_ids": ["m1", "m2"]})
+        );
+
+        // `matchlist` needs no IDs and serializes without the key.
+        let list = parse(serde_json::json!({"sid": 1, "action": "matchlist"}));
+        validate_update(&list).unwrap();
+        assert_eq!(
+            serde_json::to_value(&list).unwrap(),
+            serde_json::json!({"sid": 1, "action": "matchlist"})
+        );
+    }
+
+    #[test]
+    fn ebattle_actions_enforce_documented_target_combinations() {
+        for invalid in [
+            serde_json::json!({"action":"subscribe_matches","sid":7}),
+            serde_json::json!({"action":"unsubscribe_matches","sid":7,"match_ids":[]}),
+            // The eBattle command schema takes `sid`, not `sids`.
+            serde_json::json!({"action":"subscribe_matches","sids":[7],"match_ids":["all"]}),
+            serde_json::json!({"action":"subscribe_matches","match_ids":["all"]}),
+            serde_json::json!({"action":"subscribe_matches","sid":7,"match_ids":["all"],"index_ids":["BRTI"]}),
+            serde_json::json!({"action":"subscribe_matches","sid":7,"match_ids":["all"],"underlying_tickers":["all"]}),
+            serde_json::json!({"action":"matchlist","sid":7,"market_ticker":"A"}),
+            serde_json::json!({"action":"matchlist","sid":7,"market_ids":["id"]}),
+            serde_json::json!({"action":"add_markets","sid":7,"market_ticker":"A","match_ids":["all"]}),
+            serde_json::json!({"action":"subscribe_indices","sid":7,"index_ids":["BRTI"],"match_ids":["all"]}),
+            serde_json::json!({"action":"underlying_list","sid":7,"match_ids":["all"]}),
+        ] {
+            let params: WsUpdateSubscriptionParamsV2 =
+                serde_json::from_value(invalid.clone()).unwrap();
+            assert!(validate_update(&params).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn subscribe_serializes_the_new_channels_without_extra_filters() {
+        let params = WsSubscriptionParamsV2 {
+            channels: vec![
+                WsChannelV2::EbattleScores,
+                WsChannelV2::CoverMarketLifecycle,
+            ],
+            ..Default::default()
+        };
+        validate_subscription(&params).unwrap();
+        // Matches the published `{"channels":["ebattle_scores"]}` form: the
+        // subscribe command has no match seed.
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            serde_json::json!({"channels": ["ebattle_scores", "cover_market_lifecycle"]})
+        );
     }
 }

@@ -232,6 +232,7 @@ mod tests {
             send_initial_snapshot: Some(true),
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&update);
 
@@ -277,6 +278,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&update);
 
@@ -305,6 +307,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&update);
 
@@ -333,6 +336,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["ETHUSD_RR".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&add);
         let updated = tracker.active.get(&7).unwrap();
@@ -351,6 +355,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&remove);
         let updated = tracker.active.get(&7).unwrap();
@@ -380,6 +385,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.record_update_cmd(99, update);
 
@@ -418,6 +424,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.record_update_cmd(99, update);
         tracker.drop_pending_update(99);
@@ -483,6 +490,7 @@ mod tests {
                 send_initial_snapshot: None,
                 index_ids: None,
                 underlying_tickers: None,
+                match_ids: None,
             },
         );
         tracker.record_unsubscribe_cmd(88, vec![20]);
@@ -520,6 +528,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.record_update_cmd(99, update);
         assert_eq!(tracker.pending_updates.len(), 1);
@@ -554,6 +563,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         let mut indexlist = update.clone();
         indexlist.action = WsUpdateAction::Indexlist;
@@ -619,6 +629,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         }
     }
 
@@ -708,6 +719,45 @@ mod tests {
             Some(vec!["Metal.XAU/USD".into()])
         );
     }
+    /// `subscribe` has no eBattle match seed, so no match action (the list
+    /// action included) may leave anything behind in tracked or replayed state.
+    #[test]
+    fn ebattle_match_actions_never_mutate_tracked_or_replayed_selection() {
+        let subscribed = WsSubscriptionParamsV2 {
+            channels: vec![WsChannelV2::EbattleScores],
+            ..Default::default()
+        };
+        for (acknowledged, action) in [
+            (true, WsUpdateAction::SubscribeMatches),
+            (true, WsUpdateAction::UnsubscribeMatches),
+            (true, WsUpdateAction::Matchlist),
+            (false, WsUpdateAction::SubscribeMatches),
+            (false, WsUpdateAction::Matchlist),
+        ] {
+            let mut tracker = SubscriptionTracker::default();
+            tracker.record_subscribe_cmd(1, subscribed.clone());
+            tracker.handle_control_action(ControlAction::Subscribed {
+                cmd_id: Some(1),
+                sid: 7,
+                channel: Some("ebattle_scores".into()),
+            });
+            let mut command = update(action, 7);
+            command.match_ids = Some(vec!["all".into()]);
+            tracker.record_update_cmd(10, command);
+            assert!(tracker.pending_updates.is_empty());
+            if acknowledged {
+                tracker.handle_control_action(ControlAction::Ok { cmd_id: 10 });
+            }
+            assert_eq!(tracker.active.get(&7), Some(&subscribed));
+            let replay = tracker.prepare_resubscribe();
+            assert_eq!(replay.as_slice(), std::slice::from_ref(&subscribed));
+            assert_eq!(
+                serde_json::to_value(&replay[0]).unwrap(),
+                serde_json::json!({"channels": ["ebattle_scores"]})
+            );
+        }
+    }
+
     #[test]
     fn margin_repeated_orderbook_and_pending_update_replay_union() {
         use crate::margin::ws::channel::MarginChannel;

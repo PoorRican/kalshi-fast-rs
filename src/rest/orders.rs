@@ -291,12 +291,15 @@ pub struct CancelOrderV2Response {
 
 /// Amend Order (V2) body. Uses `BookSide` + single fixed-point price.
 ///
-/// Required: `ticker`, `side`, `price`, `count`.
+/// Required: `ticker`, `side`, `count`.
 #[derive(Debug, Clone, Serialize)]
 pub struct AmendOrderV2Request {
     pub ticker: String,
     pub side: BookSide,
-    pub price: FixedPointDollars,
+    /// Omit to keep the resting price (size-only or expiry-only amendment).
+    /// An explicit `"0.0000"` requests a price change and is rejected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<FixedPointDollars>,
     pub count: FixedPointCount,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_order_id: Option<String>,
@@ -727,7 +730,7 @@ mod tests {
         let mut request = AmendOrderV2Request {
             ticker: "TEST-MARKET".into(),
             side: BookSide::Bid,
-            price: "0.5000".into(),
+            price: Some("0.5000".into()),
             count: "10.00".into(),
             client_order_id: None,
             updated_client_order_id: None,
@@ -736,6 +739,12 @@ mod tests {
         };
         let preserve = serde_json::to_value(&request).unwrap();
         assert!(preserve.get("expiration_time").is_none());
+        assert_eq!(preserve["price"], "0.5000");
+        // Omitting the price keeps the resting price; it must not serialize as null.
+        request.price = None;
+        let size_only = serde_json::to_value(&request).unwrap();
+        assert!(size_only.get("price").is_none());
+        assert_eq!(size_only["count"], "10.00");
         request.expiration_time = Some(0);
         let clear = serde_json::to_value(&request).unwrap();
         assert_eq!(clear["expiration_time"], 0);

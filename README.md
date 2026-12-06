@@ -21,12 +21,13 @@ High-performance async Rust client for the [Kalshi](https://kalshi.com) Trade AP
 - [`CHANGELOG.md`](CHANGELOG.md) records release history, compatibility blocks, and categorized change notes.
 - [`VERSIONING.md`](VERSIONING.md) defines crate version bump rules and explains how upstream Kalshi compatibility is tracked separately from the Cargo version.
 
-The unreleased `0.11.0` refresh uses the November 3, 2026 documentation snapshot
-(Predictions OpenAPI `3.35.0`; AsyncAPI `2.0.0`). See the changelog for the full
+The unreleased `0.12.0` refresh uses the December 6, 2026 documentation snapshot
+(Predictions OpenAPI `3.39.0`; AsyncAPI `2.0.0`). See the changelog for the full
 compatibility tuple and [migration guidance](docs/README.md). Published
 future-dated schemas are not a claim that Kalshi has deployed those features.
 Retired APIs, deprecated quote-detail aliases, unpublished `x-excluded` REST
-operations, FIX, and the separate Clearing Member API are not exposed.
+operations, the opt-in binary (SBE) WebSocket encoding, FIX, and the separate
+Clearing Member API are not exposed.
 
 ## Installation
 
@@ -36,7 +37,7 @@ For the latest published release:
 cargo add kalshi-fast-rs
 ```
 
-To use the unreleased `0.11.0` API from an adjacent local checkout instead:
+To use the unreleased `0.12.0` API from an adjacent local checkout instead:
 
 ```sh
 cargo add kalshi-fast-rs --path ../kalshi-fast-rs

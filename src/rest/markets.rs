@@ -199,8 +199,6 @@ pub struct Market {
     #[serde(default)]
     pub expected_expiration_time: Option<String>,
     #[serde(default)]
-    pub expiration_time: Option<String>,
-    #[serde(default)]
     pub latest_expiration_time: Option<String>,
     #[serde(default)]
     pub created_time: Option<String>,
@@ -266,6 +264,11 @@ pub struct Market {
     pub mve_collection_ticker: Option<String>,
     #[serde(default)]
     pub mve_selected_legs: Option<Vec<MveSelectedLeg>>,
+    /// Number of selected legs that may lose while a combo still resolves Yes.
+    /// Present when `mve_collection_ticker` is set; an absent value on a combo
+    /// means the rule is unknown, not that the combo is standard (`0`).
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub primary_participant_key: Option<String>,
     #[serde(default)]

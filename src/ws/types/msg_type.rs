@@ -39,6 +39,10 @@ pub enum WsMsgType {
     CfbenchmarksValue5hzIndexlist,
     PythValue,
     PythValueUnderlyingList,
+    CoverMarketLifecycle,
+    MilestoneUpdated,
+    EbattleScores,
+    EbattleScoresMatchlist,
     Unknown(String),
 }
 
@@ -80,6 +84,10 @@ impl WsMsgType {
             WsMsgType::CfbenchmarksValue5hzIndexlist => "cfbenchmarks_value_5hz_indexlist",
             WsMsgType::PythValue => "pyth_value",
             WsMsgType::PythValueUnderlyingList => "pyth_value_underlying_list",
+            WsMsgType::CoverMarketLifecycle => "cover_market_lifecycle",
+            WsMsgType::MilestoneUpdated => "milestone_updated",
+            WsMsgType::EbattleScores => "ebattle_scores",
+            WsMsgType::EbattleScoresMatchlist => "ebattle_scores_matchlist",
             WsMsgType::Unknown(value) => value.as_str(),
         }
     }
@@ -121,6 +129,10 @@ impl WsMsgType {
             "cfbenchmarks_value_5hz_indexlist" => WsMsgType::CfbenchmarksValue5hzIndexlist,
             "pyth_value" => WsMsgType::PythValue,
             "pyth_value_underlying_list" => WsMsgType::PythValueUnderlyingList,
+            "cover_market_lifecycle" => WsMsgType::CoverMarketLifecycle,
+            "milestone_updated" => WsMsgType::MilestoneUpdated,
+            "ebattle_scores" => WsMsgType::EbattleScores,
+            "ebattle_scores_matchlist" => WsMsgType::EbattleScoresMatchlist,
             _ => return None,
         })
     }
@@ -162,6 +174,10 @@ impl WsMsgType {
             "cfbenchmarks_value_5hz_indexlist" => WsMsgType::CfbenchmarksValue5hzIndexlist,
             "pyth_value" => WsMsgType::PythValue,
             "pyth_value_underlying_list" => WsMsgType::PythValueUnderlyingList,
+            "cover_market_lifecycle" => WsMsgType::CoverMarketLifecycle,
+            "milestone_updated" => WsMsgType::MilestoneUpdated,
+            "ebattle_scores" => WsMsgType::EbattleScores,
+            "ebattle_scores_matchlist" => WsMsgType::EbattleScoresMatchlist,
             _ => WsMsgType::Unknown(value),
         }
     }

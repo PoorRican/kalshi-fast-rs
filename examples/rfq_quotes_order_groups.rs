@@ -62,6 +62,9 @@ async fn main() -> anyhow::Result<()> {
             rest_remainder: true,
             post_only: None,
             subaccount: None,
+            // A quote on a combo whose RFQ reports `allowed_leg_misses > 0`
+            // must repeat that value; single markets need none.
+            allowed_leg_misses: None,
         })
         .await?;
     println!("created quote_id={}", quote.id);
