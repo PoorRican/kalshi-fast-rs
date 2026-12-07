@@ -9,6 +9,144 @@ For crate versioning policy and bump rules, see [`VERSIONING.md`](VERSIONING.md)
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-07
+
+### Compatibility
+
+- Docs snapshot: 2026-12-07
+- OpenAPI: 3.39.0
+- AsyncAPI: 2.0.0
+- Perps OpenAPI: 0.0.1
+- Perps AsyncAPI: 2.0.0
+- Validated through changelog: 2026-12-06
+- The watermark is the RSS publication date of the newest entry. Kalshi heads entries with
+  release dates, and the fetched changelog already carries entries headed December 10, December 15
+  and TBD; their published schemas are covered without asserting that the behavior is deployed
+  (`GET /dlp_programs` returned 404 in production on 2026-12-07).
+
+### Breaking
+
+- [Rust API] Version bump is minor per `VERSIONING.md` ("Minor releases are for any intentional
+  breaking change to the public Rust API, or any change likely to require downstream code changes
+  even if it originates from upstream Kalshi churn").
+- [Rust API] Deprecated-but-present whole-cent fields are now `Option` and `#[deprecated]`:
+  `GetBalanceResponse::portfolio_value`, `Settlement::revenue`,
+  `GetPortfolioRestingOrderTotalValueResponse::total_resting_order_value` (all `i64` before) and
+  `MultivariateEventCollection::is_ordered` (was `bool`). `Settlement::value` is `#[deprecated]`.
+- [Rust API] `AmendOrderV2Request::price` and `AmendMarginOrderRequest::price` are now `Option`;
+  `None` omits the field and keeps the resting price.
+- [Rust API] Removed `Market::expiration_time` (removed upstream; read `latest_expiration_time`).
+- [Rust API] `MarketPosition` requires `netting_enabled: bool` (also on the borrowed
+  `MarketPositionRef`); `MarginMarket` requires `minimum_quantity`; REST `MarginTrade` and the
+  Perps WebSocket `TradeMsg` require `is_block_trade`.
+- [Rust API] `GetMarginBalanceResponse::settled_funds` is now `Option<String>` (omitted for
+  subaccount-restricted keys).
+- [Rust API] `MarginMarketStatus::Closed` is replaced by `Finalized` to match the published enum
+  (`inactive`, `active`, `finalized`).
+- [Rust API] `KalshiError::Http` gained `retry_after: Option<Duration>`; exhaustive patterns need `..`.
+- [Rust API] New variants on exhaustive public enums: `WsChannelV2::{CoverMarketLifecycle,
+  EbattleScores}`; `WsMsgType`, `WsDataMessageV2` and `WsDataMessageRef`
+  `{CoverMarketLifecycle, MilestoneUpdated, EventFinalized, EbattleScores, EbattleScoresMatchlist}`;
+  `WsUpdateAction::{SubscribeMatches, UnsubscribeMatches, Matchlist}`;
+  `MarginChannel::ExchangeStatus`; `MarginDataMessage::ExchangeStatus`;
+  `MarginLastUpdateReason::SettlementBoundsCancel`; `MarginSubaccountType::{ManagedIsolated, Swaps}`;
+  `IntraExchangeInstanceTransferStatus::Failed`; `SettlementResult::Unset` (the spec's `""`).
+  Frames that previously surfaced as `Unknown` now decode as typed data.
+- [Rust API] New public fields break struct literals that do not use `..Default::default()`:
+  `GetPositionsParams::sort_by`, `GetIncentiveProgramsParams::{series_ticker, event_ticker}`,
+  `CreateQuoteRequest::allowed_leg_misses`, `GetMarginTradesParams::is_block_trade`,
+  `WsUpdateSubscriptionParamsV2::match_ids`, and the response/message additions listed under Added.
+
+### Deprecated
+
+- [Rust API] `KalshiEnvironment::warp_ws_url()` / `margin_warp_ws_url()`: Kalshi deprecated the
+  `warp-ws` hosts on November 12; use `user_ws_url()` / `margin_user_ws_url()`.
+- [Rust API] The whole-cent fields above, in favor of `portfolio_value_dollars`, `revenue_dollars`,
+  `value_dollars` and `total_resting_order_value_dollars`; `is_ordered` is always `false`.
+
+### Added
+
+- [Rust API] On-request markets: `create_weather_point_market`, `get_weather_point_availability`,
+  `create_concert_cancellation_market`, `get_concert_cancellation_availability`, `get_concerts`,
+  `search_concerts`.
+- [Rust API] `get_incentive_schedules`, `get_dlp_programs`, `get_quote_stats`,
+  `cancel_block_trade_proposal`, `reject_block_trade_proposal`.
+- [Rust API] Perps: `get_margin_corporate_action_payment_history`,
+  `create_margin_fcm_position_transfer`, `get_fcm_im_cap` / `update_fcm_im_cap` / `delete_fcm_im_cap`.
+- [Rust API] `allowed_leg_misses` on `Market`, `RFQ`, `MultivariateEventCollection`,
+  `CreateQuoteRequest`, and the WebSocket `rfq_created` / `rfq_batch_created` payloads.
+- [Rust API] `ApiKey::key_type`; `IncentiveProgram::{series_ticker, event_ticker}`; fixed-point
+  `portfolio_value_dollars`, `revenue_dollars`, `value_dollars`, `total_resting_order_value_dollars`.
+- [Rust API] Perps `MarginMarket::{underlying_ticker, expiration_ts, taker_long_volume_24h,
+  taker_short_volume_24h}`, `MarginMarketScheduleDetails::kalshi_trading_schedule`, and
+  `subaccount_type` on the Perps WebSocket order, fill and orderbook-delta messages.
+- [Rust API] WebSocket: `cover_market_lifecycle` and `ebattle_scores` channels (with
+  `subscribe_matches` / `unsubscribe_matches` / `matchlist` update actions), `milestone_updated`
+  and `event_finalized` on `market_lifecycle_v2`, and the Perps `exchange_status` channel.
+- [Rust API] `KalshiEnvironment::user_ws_url()` / `margin_user_ws_url()` for the per-user hosts.
+- [Rust API] `KalshiError::Http::retry_after`, read from `Retry-After` or `X-Retry-After`.
+
+### Changelog mapping (since 2026-11-02)
+
+Entries are listed by Kalshi's release heading; "no change" means no crate diff is needed.
+
+- Dec 10 `event_finalized`: new typed message.
+- Dec 10 quote timeout burst / quote stats: `get_quote_stats`.
+- Dec 10 `allowed_leg_misses` on collections; Dec 4 on combo markets, RFQs and quotes: fields above.
+- Dec 10 cancellation reasons in FIX Tag 58; Dec 3 RFQ batch FIX messages, `RFQBatchId`, KalshiRFQ
+  sharding; Nov 26 KalshiRFQ listener mode; Nov 12 `MDExecID`, Security Status cost; Nov 5 FIX mass
+  cancel: no change, FIX is not implemented.
+- Dec 10 amend requests can omit `price`: `price` is `Option` on both amend requests.
+- Dec 15 / Nov 27 decimal order entry timelines: no change, rollout scheduling only.
+- Dec 3 settlement `value_dollars` / `revenue_dollars`; Dec 3 `portfolio_value_dollars` and
+  `total_resting_order_value_dollars`: added, cents fields deprecated and optional.
+- Dec 3 `managed_isolated`; Nov 19 `swaps`: `MarginSubaccountType` variants.
+- Dec 10 `GET /dlp_programs`; Nov 19 `GET /incentive_schedules` and incentive program filters: added.
+- Dec 3 `milestone_updated`: new typed message carrying the REST `Milestone`.
+- Dec 3 binary (SBE) WebSocket data: no change. JSON remains the default and the client never
+  offers `kalshi.predictions.sbe.v1` / `kalshi.margin.sbe.v1`; binary decoding is not implemented.
+- Dec 3 margin `expiration_ts`; Dec 3 taker 24h volumes; Nov 11 `minimum_quantity`: `MarginMarket`.
+- Dec 3 `X-Retry-After` on `409 quote_timed_out`: `KalshiError::Http::retry_after`.
+- Dec 3 `is_ordered` always `false`: deprecated and optional.
+- Dec 3 error `details` on quote/cursor/filter rejections; Nov 26 `side` validation codes, exit-trigger
+  breach codes; Nov 19 NUL/invalid UTF-8 returns 400; Nov 12 RFQ refusal codes and
+  `insufficient_shard_balance` details: no change, `ErrorResponse` keeps `code`/`details` as strings.
+- Dec 3 intra-exchange transfer `failed`: `IntraExchangeInstanceTransferStatus::Failed`.
+- TBD stock listing confirmation, TBD stocks application: no change, unlaunched error codes.
+- Nov 26 `sort_by=event_ticker`: `GetPositionsParams::sort_by`.
+- Nov 26 corporate action payment history: added.
+- Nov 26 concert resolution rules, per-account creation limits, 7-day hold, weather time zones and
+  cross-midnight windows; Nov 19 weather location rounding and concert endpoints; Nov 12 weather
+  endpoints: on-request market endpoints added (`end_date`, `max_window_days`, `max_window_hours`
+  included); the rule changes are server-side.
+- Nov 26 `GET /historical/fills` accepts 100 comma-separated tickers: no change, `ticker` is a string.
+- Nov 26 on-request RFQs obscure the creator ID: no change, server-side.
+- Nov 19 `orderbook_snapshot` with empty `market_id` and clock 0: no change needed; covered by a test.
+- Nov 19 rate limit headers: no change. Typed responses do not expose headers; `429` still backs
+  off, and Kalshi's `429` responses carry no `Retry-After`.
+- Nov 19 `expected_expiration_time` capped: no change, server-side.
+- Nov 19 market `expiration_time` removed: field removed.
+- Nov 19 overnight price band: `MarginLastUpdateReason::SettlementBoundsCancel`.
+- Nov 12 user hosts replace `warp-ws`: new URL helpers; warp helpers deprecated.
+- Nov 12 subaccount keys read margin balance: `settled_funds` optional.
+- Nov 12 `Cache-Control` on single market/event reads; MCP grants for margin reads and settlements;
+  balance documentation clarification: no change.
+- Nov 12 `key_type` on `GET /api_keys`: `ApiKey::key_type`.
+- Nov 12 `ebattle_scores` channel: added.
+- Nov 12 margin lifecycle `activated`/`deactivated` at trading-hours boundaries: no change, both
+  event types already exist.
+- Nov 5 `KXRFQ` markets left out of unscoped subscriptions and listings: no change in request
+  shape; `cover_market_lifecycle` channel added for their lifecycle.
+- Nov 5 Perps price band changes sides: no change, server-side.
+- Nov 5 `netting_enabled` on positions: required field added.
+- Nov 5 `update_interval_ms`: no change, already supported for Predictions and Perps.
+- Nov 5 `no_sub_title`, Perps Write budgets and order groups, Clearing Member `_fp` fields,
+  `market_inactive`, and TBD exit-trigger reason: mapped in 0.11.0.
+- [Upstream] Schema drift not named in the changelog, reconciled from the YAML: block trade
+  cancel/reject, Perps FCM position transfers and IM cap, `MarginTrade.is_block_trade` and its
+  query filter, `kalshi_trading_schedule`, `MarginMarket.underlying_ticker`, the Perps
+  `exchange_status` channel, `MarginMarketStatus` `finalized`, and Settlement `market_result` `""`.
+
 ## [0.11.0] - 2026-11-03
 
 ### Compatibility

@@ -62,6 +62,7 @@ async fn main() -> anyhow::Result<()> {
             rest_remainder: true,
             post_only: None,
             subaccount: None,
+            allowed_leg_misses: None,
         })
         .await?;
     println!("created quote_id={}", quote.id);

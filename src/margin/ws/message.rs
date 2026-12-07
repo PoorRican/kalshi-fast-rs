@@ -1,4 +1,5 @@
 use crate::error::KalshiError;
+use crate::rest::MarginSubaccountType;
 use serde::Deserialize;
 
 // ---------------------------------------------------------------------------
@@ -22,6 +23,7 @@ pub enum MarginDataMessage {
     OrderbookSnapshot(MarginEnvelope<OrderbookSnapshotMsg>),
     CorporateActionsDelta(MarginEnvelope<CorporateActionsDeltaMsg>),
     MarketLifecycleV2(MarginEnvelope<MarketLifecycleV2Msg>),
+    ExchangeStatus(MarginEnvelope<ExchangeStatusMsg>),
     // -- control messages ----------------------------------------------------
     Subscribed {
         id: Option<u64>,
@@ -109,6 +111,7 @@ impl MarginDataMessage {
             Self::OrderbookSnapshot(e) => e.sending_ts_ms,
             Self::CorporateActionsDelta(e) => e.sending_ts_ms,
             Self::MarketLifecycleV2(e) => e.sending_ts_ms,
+            Self::ExchangeStatus(e) => e.sending_ts_ms,
             Self::Subscribed { sending_ts_ms, .. }
             | Self::Unsubscribed { sending_ts_ms, .. }
             | Self::Ok { sending_ts_ms, .. }
@@ -143,6 +146,8 @@ enum MarginWireMessage {
     CorporateActionsDelta(SequencedMarginEnvelope<CorporateActionsDeltaMsg>),
     #[serde(rename = "market_lifecycle_v2")]
     MarketLifecycleV2(SequencedMarginEnvelope<MarketLifecycleV2Msg>),
+    #[serde(rename = "exchange_status")]
+    ExchangeStatus(SequencedMarginEnvelope<ExchangeStatusMsg>),
     #[serde(rename = "subscribed")]
     Subscribed {
         id: Option<u64>,
@@ -195,6 +200,7 @@ impl From<MarginWireMessage> for MarginDataMessage {
             MarginWireMessage::OrderGroupUpdates(e) => Self::OrderGroupUpdates(e.into()),
             MarginWireMessage::CorporateActionsDelta(e) => Self::CorporateActionsDelta(e.into()),
             MarginWireMessage::MarketLifecycleV2(e) => Self::MarketLifecycleV2(e.into()),
+            MarginWireMessage::ExchangeStatus(e) => Self::ExchangeStatus(e.into()),
             MarginWireMessage::Subscribed {
                 id,
                 sid,
@@ -374,6 +380,8 @@ pub enum MarginLastUpdateReason {
     Trade,
     PostOnlyCrossCancel,
     ReduceOnlyCancel,
+    /// Canceled because the order fell outside the overnight equities price band.
+    SettlementBoundsCancel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -432,6 +440,9 @@ pub struct OrderbookDeltaMsg {
     pub client_order_id: Option<String>,
     #[serde(default)]
     pub subaccount: Option<i64>,
+    /// Present only when `subaccount` is.
+    #[serde(default)]
+    pub subaccount_type: Option<MarginSubaccountType>,
     #[serde(default)]
     pub ts_ms: Option<i64>,
 }
@@ -490,6 +501,8 @@ pub struct TradeMsg {
     pub price: String,
     pub count: String,
     pub taker_side: MarginSide,
+    /// True for trades matched off-book as block trades.
+    pub is_block_trade: bool,
     pub ts_ms: i64,
 }
 
@@ -513,6 +526,9 @@ pub struct FillMsg {
     pub post_position: String,
     #[serde(default)]
     pub subaccount: Option<i64>,
+    /// Present only when `subaccount` is.
+    #[serde(default)]
+    pub subaccount_type: Option<MarginSubaccountType>,
     pub order_source: MarginOrderSource,
 }
 
@@ -544,6 +560,9 @@ pub struct UserOrderMsg {
     pub last_update_reason: Option<MarginLastUpdateReason>,
     #[serde(default)]
     pub subaccount_number: Option<i64>,
+    /// Present only when `subaccount_number` is.
+    #[serde(default)]
+    pub subaccount_type: Option<MarginSubaccountType>,
     pub order_source: MarginOrderSource,
 }
 
@@ -657,6 +676,18 @@ pub struct MarketLifecycleV2Msg {
     pub is_deactivated: bool,
 }
 
+/// Exchange-wide status change. Trading messages carry `trading_active`;
+/// exchange status messages carry `exchange_active`. An absent flag is
+/// unchanged, not false; trading is open only while both are true.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ExchangeStatusMsg {
+    #[serde(default)]
+    pub exchange_active: Option<bool>,
+    #[serde(default)]
+    pub trading_active: Option<bool>,
+    pub ts_ms: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -761,6 +792,7 @@ mod tests {
                 "price": "50000.00",
                 "count": "1.0",
                 "taker_side": "bid",
+                "is_block_trade": true,
                 "ts_ms": 1_700_000_000_000_i64
             }
         });
@@ -858,7 +890,7 @@ mod tests {
 
     #[test]
     fn known_message_rejects_unknown_enum_value() {
-        let bytes = br#"{"type":"trade","sid":1,"seq":1,"msg":{"trade_id":"t","market_ticker":"KXBTCPERP1","price":"1","count":"1","taker_side":"sideways","ts_ms":1}}"#;
+        let bytes = br#"{"type":"trade","sid":1,"seq":1,"msg":{"trade_id":"t","market_ticker":"KXBTCPERP1","price":"1","count":"1","taker_side":"sideways","is_block_trade":false,"ts_ms":1}}"#;
         let error = MarginDataMessage::from_bytes(bytes).unwrap_err();
         assert_eq!(error.parse_context(), Some("margin websocket message"));
     }
@@ -1041,7 +1073,7 @@ mod tests {
 
     #[test]
     fn sequenced_message_requires_sequence_number() {
-        let bytes = br#"{"type":"trade","sid":1,"msg":{"trade_id":"t","market_ticker":"KXBTCPERP1","price":"1","count":"1","taker_side":"bid","ts_ms":1}}"#;
+        let bytes = br#"{"type":"trade","sid":1,"msg":{"trade_id":"t","market_ticker":"KXBTCPERP1","price":"1","count":"1","taker_side":"bid","is_block_trade":false,"ts_ms":1}}"#;
         let error = MarginDataMessage::from_bytes(bytes).unwrap_err();
         assert_eq!(error.parse_context(), Some("margin websocket message"));
     }
@@ -1147,5 +1179,79 @@ mod tests {
         assert_eq!(e.id, Some(7));
         assert_eq!(e.msg.bid, None);
         assert_eq!(e.msg.ask, None);
+    }
+
+    #[test]
+    fn exchange_status_carries_one_flag_and_requires_sequence() {
+        let bytes = br#"{"type":"exchange_status","sending_ts_ms":1733047200123,"sid":3,"seq":1,"msg":{"trading_active":false,"ts_ms":1733047200000}}"#;
+        match parse(bytes) {
+            MarginDataMessage::ExchangeStatus(e) => {
+                assert_eq!((e.sid, e.seq), (3, Some(1)));
+                assert_eq!(e.sending_ts_ms, Some(1733047200123));
+                assert_eq!(e.msg.trading_active, Some(false));
+                assert_eq!(e.msg.exchange_active, None);
+                assert_eq!(e.msg.ts_ms, 1733047200000);
+            }
+            other => panic!("expected ExchangeStatus, got {other:?}"),
+        }
+        let exchange = br#"{"type":"exchange_status","sid":3,"seq":2,"msg":{"exchange_active":true,"ts_ms":1}}"#;
+        assert!(matches!(
+            parse(exchange),
+            MarginDataMessage::ExchangeStatus(e) if e.msg.exchange_active == Some(true)
+        ));
+        for invalid in [
+            &br#"{"type":"exchange_status","sid":3,"msg":{"trading_active":false,"ts_ms":1}}"#[..],
+            &br#"{"type":"exchange_status","sid":3,"seq":1,"msg":{"trading_active":false}}"#[..],
+        ] {
+            assert!(MarginDataMessage::from_bytes(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn private_and_book_messages_read_subaccount_type_and_new_reason() {
+        let delta = br#"{"type":"orderbook_delta","sid":1,"seq":2,"msg":{"market_ticker":"T","price":"1","delta":"-1","side":"ask","last_update_reason":"SettlementBoundsCancel","subaccount":64,"subaccount_type":"managed_isolated"}}"#;
+        match parse(delta) {
+            MarginDataMessage::OrderbookDelta(e) => {
+                assert_eq!(
+                    e.msg.last_update_reason,
+                    Some(MarginLastUpdateReason::SettlementBoundsCancel)
+                );
+                assert_eq!(
+                    e.msg.subaccount_type,
+                    Some(MarginSubaccountType::ManagedIsolated)
+                );
+            }
+            other => panic!("expected OrderbookDelta, got {other:?}"),
+        }
+        let fill = br#"{"type":"fill","sid":1,"msg":{"trade_id":"t","order_id":"o","market_ticker":"T","is_taker":true,"side":"bid","ts_ms":1,"price":"1","count":"1","fee_cost":"0","post_position":"1","subaccount":0,"subaccount_type":"cross","order_source":"user"}}"#;
+        match parse(fill) {
+            MarginDataMessage::Fill(e) => {
+                assert_eq!(e.msg.subaccount_type, Some(MarginSubaccountType::Cross));
+            }
+            other => panic!("expected Fill, got {other:?}"),
+        }
+        let order = br#"{"type":"user_order","sid":1,"msg":{"order_id":"o","user_id":"u","client_order_id":"c","ticker":"T","side":"ask","price":"1","fill_count":"0","remaining_count":"0","created_ts_ms":null,"last_update_reason":"SettlementBoundsCancel","subaccount_number":64,"subaccount_type":"isolated","order_source":"user"}}"#;
+        match parse(order) {
+            MarginDataMessage::UserOrder(e) => {
+                assert_eq!(e.msg.subaccount_type, Some(MarginSubaccountType::Isolated));
+                assert_eq!(
+                    e.msg.last_update_reason,
+                    Some(MarginLastUpdateReason::SettlementBoundsCancel)
+                );
+            }
+            other => panic!("expected UserOrder, got {other:?}"),
+        }
+        // Without a subaccount there is no subaccount_type.
+        let bare = br#"{"type":"fill","sid":1,"msg":{"trade_id":"t","order_id":"o","market_ticker":"T","is_taker":true,"side":"bid","ts_ms":1,"price":"1","count":"1","fee_cost":"0","post_position":"1","order_source":"user"}}"#;
+        assert!(matches!(
+            parse(bare),
+            MarginDataMessage::Fill(e) if e.msg.subaccount_type.is_none()
+        ));
+    }
+
+    #[test]
+    fn trade_requires_block_trade_flag() {
+        let missing = br#"{"type":"trade","sid":1,"seq":1,"msg":{"trade_id":"t","market_ticker":"T","price":"1","count":"1","taker_side":"bid","ts_ms":1}}"#;
+        assert!(MarginDataMessage::from_bytes(missing).is_err());
     }
 }

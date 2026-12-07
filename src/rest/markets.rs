@@ -199,8 +199,6 @@ pub struct Market {
     #[serde(default)]
     pub expected_expiration_time: Option<String>,
     #[serde(default)]
-    pub expiration_time: Option<String>,
-    #[serde(default)]
     pub latest_expiration_time: Option<String>,
     #[serde(default)]
     pub created_time: Option<String>,
@@ -266,6 +264,11 @@ pub struct Market {
     pub mve_collection_ticker: Option<String>,
     #[serde(default)]
     pub mve_selected_legs: Option<Vec<MveSelectedLeg>>,
+    /// For a combo market, the number of selected legs that may lose while
+    /// the market still resolves Yes (`0` is a standard combo). `None` on a
+    /// combo means the rule is unknown, not that the combo is standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub primary_participant_key: Option<String>,
     #[serde(default)]
@@ -843,6 +846,24 @@ impl KalshiRestClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `allowed_leg_misses` is present on combo markets; the removed
+    /// `expiration_time` is no longer a modeled field.
+    #[test]
+    fn market_allowed_leg_misses_and_removed_expiration_time() {
+        let combo: Market = serde_json::from_value(serde_json::json!({
+            "ticker": "KXMVE-1", "mve_collection_ticker": "KXMVE",
+            "allowed_leg_misses": 0, "latest_expiration_time": "2026-12-31T00:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(combo.allowed_leg_misses, Some(0));
+        assert_eq!(
+            combo.latest_expiration_time.as_deref(),
+            Some("2026-12-31T00:00:00Z")
+        );
+        let single: Market = serde_json::from_value(serde_json::json!({"ticker": "T"})).unwrap();
+        assert_eq!(single.allowed_leg_misses, None);
+    }
     use serde_json::json;
 
     #[test]

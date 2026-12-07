@@ -91,6 +91,10 @@ pub struct RFQ {
     pub mve_collection_ticker: Option<String>,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub mve_selected_legs: Vec<MveSelectedLeg>,
+    /// Selected legs that may lose while the combo still pays Yes. Present on
+    /// combo RFQs; `None` on a combo means the rule is unknown, not standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub rest_remainder: Option<bool>,
     #[serde(default)]
@@ -161,6 +165,28 @@ pub struct CreateQuoteRequest {
     pub post_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subaccount: Option<u32>,
+    /// Must equal the RFQ's `allowed_leg_misses` when that is above `0`;
+    /// omitting it and `0` mean the same otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_leg_misses: Option<u32>,
+}
+
+/// Accepted, confirmed and penalized quote counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct QuoteCounts {
+    pub accepted_count: i64,
+    pub confirmed_count: i64,
+    pub penalized_count: i64,
+}
+
+/// Quote confirmation stats over the latest 10,000 accepted quotes.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetQuoteStatsResponse {
+    pub single: QuoteCounts,
+    pub batch: QuoteCounts,
+    /// When the latest quote-timeout burst began; omitted if there was none.
+    #[serde(default)]
+    pub last_burst_started_ts: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -374,6 +400,56 @@ impl KalshiRestClient {
         .await
     }
 
+    /// Cancel a block trade proposal you made.
+    pub async fn cancel_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}"
+        ));
+        self.send(
+            Method::DELETE,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Reject a block trade proposal made to you.
+    pub async fn reject_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}/reject"
+        ));
+        self.send(
+            Method::POST,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Accepted, confirmed and penalized quote counts, and when the latest
+    /// quote-timeout burst began. Limited to one request per second upstream.
+    pub async fn get_quote_stats(&self) -> Result<GetQuoteStatsResponse, KalshiError> {
+        let path = Self::full_path("/communications/quotes/stats");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
     pub async fn get_rfqs(&self, params: GetRFQsParams) -> Result<GetRFQsResponse, KalshiError> {
         let path = Self::full_path("/communications/rfqs");
         self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
@@ -567,6 +643,58 @@ impl KalshiRestClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allowed_leg_misses_on_rfq_and_quote() {
+        // Exactly the YAML `required` set of RFQ: a non-combo RFQ omits the field.
+        let single: RFQ = serde_json::from_value(serde_json::json!({
+            "id": "r", "creator_id": "c", "contracts_fp": "1.00",
+            "market_ticker": "T", "status": "open", "created_ts": "2026-12-04T00:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(single.allowed_leg_misses, None);
+        let combo: RFQ = serde_json::from_value(serde_json::json!({
+            "id": "r", "creator_id": "c", "contracts_fp": "1.00",
+            "market_ticker": "KXMVE-1", "status": "open",
+            "created_ts": "2026-12-04T00:00:00Z",
+            "mve_collection_ticker": "KXMVE", "allowed_leg_misses": 1
+        }))
+        .unwrap();
+        assert_eq!(combo.allowed_leg_misses, Some(1));
+        assert!(combo.extra.is_empty());
+
+        let mut quote = CreateQuoteRequest {
+            rfq_id: "r".into(),
+            yes_bid: "0.5200".into(),
+            no_bid: "0.4800".into(),
+            rest_remainder: false,
+            post_only: None,
+            subaccount: None,
+            allowed_leg_misses: None,
+        };
+        assert!(
+            serde_json::to_value(&quote)
+                .unwrap()
+                .get("allowed_leg_misses")
+                .is_none()
+        );
+        quote.allowed_leg_misses = Some(1);
+        assert_eq!(
+            serde_json::to_value(&quote).unwrap()["allowed_leg_misses"],
+            1
+        );
+    }
+
+    #[test]
+    fn quote_stats_required_set() {
+        let stats: GetQuoteStatsResponse = serde_json::from_value(serde_json::json!({
+            "single": {"accepted_count": 10, "confirmed_count": 9, "penalized_count": 1},
+            "batch": {"accepted_count": 0, "confirmed_count": 0, "penalized_count": 0}
+        }))
+        .unwrap();
+        assert_eq!(stats.single.confirmed_count, 9);
+        assert_eq!(stats.last_burst_started_ts, None);
+    }
     use serde_json::json;
 
     #[test]
@@ -647,6 +775,7 @@ mod tests {
             rest_remainder: true,
             post_only: Some(true),
             subaccount: None,
+            allowed_leg_misses: None,
         };
         assert_eq!(serde_json::to_value(quote).unwrap()["post_only"], true);
     }

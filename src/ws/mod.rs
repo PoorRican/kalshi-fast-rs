@@ -27,6 +27,18 @@
 //! | [`WsChannelV2::CfbenchmarksValue`] | Yes | CF Benchmarks reference rates |
 //! | [`WsChannelV2::CfbenchmarksValue5hz`] | Yes | CF Benchmarks high-frequency reference rates |
 //! | [`WsChannelV2::PythValue`] | Yes | Pyth underlying values |
+//! | [`WsChannelV2::CoverMarketLifecycle`] | No | Lifecycle of on-request cover markets (`KXRFQ` tickers) |
+//! | [`WsChannelV2::EbattleScores`] | Yes | eSoccer/eFootball and eBasketball scores |
+//!
+//! `market_lifecycle_v2` also delivers `event_lifecycle`, `event_fee_update`,
+//! `milestone_updated` and `event_finalized` messages. It excludes multivariate
+//! (`KXMVE`) and cover (`KXRFQ`) tickers, which have their own channels.
+//!
+//! An `ebattle_scores` subscription is empty until
+//! [`WsUpdateAction::SubscribeMatches`] is sent for its `sid`. The subscribe
+//! command cannot seed matches, so automatic resubscribe restores only the
+//! empty subscription: send `subscribe_matches` again after
+//! [`WsEvent::Reconnected`] once the new `sid` is acknowledged.
 //!
 //! # Quick Start — Public Ticker
 //!

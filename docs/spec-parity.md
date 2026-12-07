@@ -16,8 +16,12 @@ AsyncAPI `info.version`; the snapshot date matters.
   Deprecated unnested quote-detail aliases are deliberately replaced by the
   canonical RFQ-scoped operations; retired order mutations, announcements and
   multivariate lookups are removed rather than shimmed.
-- The November 2 snapshot includes November 5 and TBD changelog entries.
-  Published parsing/subscription support is not evidence of their live rollout.
+- The December 7 snapshot includes entries headed December 10, December 15
+  and TBD. Published parsing/subscription support is not evidence of their
+  live rollout; `GET /dlp_programs` still returned 404 in production that day,
+  and Kalshi documents on-request concert markets as not live yet.
+- The optional binary (SBE) subprotocols are not implemented. The handshake
+  never sends `Sec-WebSocket-Protocol`, so connections stay on the JSON default.
   [Settlement floors](https://docs.kalshi.com/getting_started/settlement_bounds.md)
   are explicitly not live yet; their metadata does not authorize floor trading.
 
@@ -56,13 +60,36 @@ AsyncAPI `info.version`; the snapshot date matters.
   identity stays a string. `GET /account/endpoint_costs` is public as specified;
   its costs are tokens, not requests per second.
 
-- Deprecated-but-present fields (`no_sub_title`, Perps `exchange_index`, and
-  legacy WebSocket direction and timestamp fields) are `Option` plus
+- Deprecated-but-present fields (`no_sub_title`, Perps `exchange_index`,
+  legacy WebSocket direction and timestamp fields, whole-cent
+  `portfolio_value`, settlement `revenue`/`value`,
+  `total_resting_order_value`, and collection `is_ordered`) are `Option` plus
   `#[deprecated]`, even where the spec lists them as required, so their eventual
   removal is not a second break. Perps ignores `exchange_index`; order groups can
   hold orders on any Perps market.
-- Fill/order-only `warp-ws` hosts are documented in prose, not the AsyncAPI;
-  `KalshiEnvironment::warp_ws_url()` is a convenience, not a spec-derived value.
+- The fixed-point replacements (`portfolio_value_dollars`, `revenue_dollars`,
+  `total_resting_order_value_dollars`) are on every response but deliberately
+  not listed as required upstream, so they are `Option`. Settlement `value` and
+  `value_dollars` are both omitted when no settlement value is recorded; that
+  is not a payout of `"0.0000"`.
+- `allowed_leg_misses` is never defaulted. `None` on a combo market, RFQ or
+  collection means the rule is unknown (quotes are refused), not standard.
+- `netting_enabled` and Perps `minimum_quantity` / `is_block_trade` are
+  required as published. `MarginMarket.underlying_ticker` is schema-required
+  but production omitted it on 2026-12-07, so it stays `Option`.
+- Isolated Perps rows now report `managed_isolated`; accept it alongside
+  `isolated`. A `swaps` row's subaccount number (1 through 63) is a swaps
+  code, not a numbered subaccount.
+- Amend requests omit `price` when `None` to keep the resting price. A price
+  of `"0.0000"` is a price change and is rejected upstream.
+- `KalshiError::Http::retry_after` carries `Retry-After` or `X-Retry-After`
+  (the remaining quote timeout on `409 quote_timed_out`). Kalshi `429`
+  responses carry neither; `X-RateLimit-*` headers are not surfaced.
+- Per-user (`user-ws`) and deprecated `warp-ws` hosts are documented in prose,
+  not the AsyncAPI; the `KalshiEnvironment` URL helpers are conveniences, not
+  spec-derived values. External feeds are migrating to dedicated
+  `external-feeds` hosts with the old URLs still supported; set `ws_url`
+  explicitly to use them.
 
 ## Subscription semantics
 
@@ -78,6 +105,18 @@ AsyncAPI `info.version`; the snapshot date matters.
   [orderbook updates](https://docs.kalshi.com/websockets/orderbook-updates.md)
   for same-SID repeated subscriptions and recovery rules.
 
+- eBattle match filters are not replayed on reconnect: `subscribe` has no
+  `match_ids` seed, so re-send `subscribe_matches` after `Reconnected` once
+  the new `sid` is acknowledged. `ebattle_scores.data` stays a raw JSON string.
+- `market_lifecycle_v2` leaves out on-request (`KXRFQ`) markets; their
+  lifecycle arrives on `cover_market_lifecycle`. `event_finalized` is not sent
+  for `KXMVE` or `KXRFQ` events. An `orderbook_snapshot` for a market with no
+  recorded change can carry an empty `market_id` and clock 0; identify it by
+  `market_ticker`.
+- Perps `exchange_status` sends no snapshot and an absent flag means
+  unchanged, not false; read `GET /margin/exchange/status` after each
+  (re)subscribe.
+
 ## Verification boundaries
 
 Deterministic behavior checks cover parsing, command validation, subscription
@@ -87,13 +126,14 @@ and authenticated subscriptions exercise the exchange independently; offline
 tests and schema alignment do not prove production deployment or write-path
 qualification. Never use `--all-features` as an offline test command.
 
-The November 2 refresh directly exercised public demo REST market, event,
-series, multi-orderbook, trade, event-fee-change and historical-cutoff reads.
-It also replayed 45 published event-contract and 3 published margin server
-examples, plus 12 captured control/orderbook frames. Published-example replay
-is not live-feed qualification.
+The December 7 refresh parsed public production responses for markets
+(including combos), events, multivariate collections, incentive programs and
+schedules, weather and concert availability, and Perps markets and trades with
+the crate's types. Demo hosts were unreachable from the refresh environment.
+Published WebSocket examples were replayed offline; that is not live-feed
+qualification.
 
-Authenticated demo REST and WebSocket probes could not run because this
-checkout lacked `.env.test` and `test_key.pem`, with no authentication
-variables set. No order, quote, funding or administrative mutation was
-exercised; authenticated and perps runtime qualification remains separate.
+Authenticated REST and WebSocket probes were not run: the checkout had no
+credentials and live-network suites need the owner's authorization. No order,
+quote, funding or administrative mutation was exercised; authenticated and
+perps runtime qualification remains separate.

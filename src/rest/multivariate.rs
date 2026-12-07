@@ -68,7 +68,10 @@ pub struct MultivariateEventCollection {
     pub associated_events: Vec<AssociatedEvent>,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub associated_event_tickers: Vec<String>,
-    pub is_ordered: bool,
+    /// Always `false`; combo legs can be submitted in any order.
+    #[serde(default)]
+    #[deprecated(note = "always false; combo legs can be submitted in any order")]
+    pub is_ordered: Option<bool>,
     pub is_single_market_per_event: bool,
     pub is_all_yes: bool,
     pub size_min: i32,
@@ -77,6 +80,11 @@ pub struct MultivariateEventCollection {
     pub price_level_structure: String,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub price_ranges: Vec<PriceRange>,
+    /// Selected legs that may lose while a combo from the collection still
+    /// pays Yes (`0` is a standard collection). `None` means the rule could
+    /// not be read, not that the collection is standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }
@@ -195,5 +203,29 @@ impl KalshiRestClient {
             }
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `is_ordered` is deprecated (always `false`) and `allowed_leg_misses` is
+    /// omitted when the collection's rule cannot be read.
+    #[test]
+    #[allow(deprecated)]
+    fn collection_tolerates_dropped_is_ordered_and_unknown_leg_rule() {
+        let collection: MultivariateEventCollection = serde_json::from_value(serde_json::json!({
+            "collection_ticker": "KXMVE", "series_ticker": "KXMVE", "title": "t",
+            "description": "d", "open_date": "2026-12-01T00:00:00Z",
+            "close_date": "2026-12-31T00:00:00Z", "associated_events": [],
+            "associated_event_tickers": [], "is_single_market_per_event": true,
+            "is_all_yes": true, "size_min": 2, "size_max": 8,
+            "functional_description": "f", "price_level_structure": "linear_cent",
+            "price_ranges": []
+        }))
+        .unwrap();
+        assert_eq!(collection.is_ordered, None);
+        assert_eq!(collection.allowed_leg_misses, None);
     }
 }

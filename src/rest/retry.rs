@@ -67,6 +67,7 @@ pub(crate) fn build_http_error(
     status: reqwest::StatusCode,
     bytes: &[u8],
     request_id: Option<String>,
+    retry_after: Option<Duration>,
 ) -> KalshiError {
     #[derive(serde::Deserialize, serde::Serialize)]
     struct WrappedErrorBody {
@@ -94,6 +95,7 @@ pub(crate) fn build_http_error(
         api_error,
         raw_body,
         request_id,
+        retry_after,
     }
 }
 
@@ -114,8 +116,12 @@ pub(crate) fn retryable_reqwest_error(err: &reqwest::Error) -> bool {
     err.is_timeout() || err.is_connect() || err.is_request()
 }
 
+/// Delay from `Retry-After`, or from Kalshi's `X-Retry-After` (whole seconds,
+/// sent with a temporary `409 quote_timed_out`).
 pub(crate) fn retry_after_delay(headers: &HeaderMap) -> Option<Duration> {
-    let value = headers.get(RETRY_AFTER)?;
+    let value = headers
+        .get(RETRY_AFTER)
+        .or_else(|| headers.get("x-retry-after"))?;
     let text = value.to_str().ok()?.trim();
 
     if let Ok(seconds) = text.parse::<u64>() {

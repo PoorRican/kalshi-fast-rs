@@ -322,8 +322,13 @@ impl KalshiRestClient {
                         .and_then(|v| v.to_str().ok())
                         .map(|s| s.to_string());
 
-                    let retry_after = if status == StatusCode::TOO_MANY_REQUESTS {
+                    let server_retry_after = if status.is_success() {
+                        None
+                    } else {
                         retry_after_delay(&headers)
+                    };
+                    let retry_after = if status == StatusCode::TOO_MANY_REQUESTS {
+                        server_retry_after
                     } else {
                         None
                     };
@@ -358,7 +363,12 @@ impl KalshiRestClient {
                         continue;
                     }
 
-                    return Err(build_http_error(status, &bytes, request_id));
+                    return Err(build_http_error(
+                        status,
+                        &bytes,
+                        request_id,
+                        server_retry_after,
+                    ));
                 }
                 Err(err) => {
                     let should_retry = retry_number < self.retry_config.max_retries
@@ -590,6 +600,7 @@ mod tests {
             StatusCode::TOO_MANY_REQUESTS,
             body,
             Some("req-1".to_string()),
+            None,
         );
         match err {
             KalshiError::Http {
@@ -597,6 +608,7 @@ mod tests {
                 api_error,
                 raw_body,
                 request_id,
+                ..
             } => {
                 assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
                 assert_eq!(request_id.as_deref(), Some("req-1"));
@@ -612,13 +624,14 @@ mod tests {
     #[test]
     fn http_error_handles_non_json_body() {
         let body = b"plain error body";
-        let err = build_http_error(StatusCode::BAD_REQUEST, body, None);
+        let err = build_http_error(StatusCode::BAD_REQUEST, body, None, None);
         match err {
             KalshiError::Http {
                 status,
                 api_error,
                 raw_body,
                 request_id,
+                ..
             } => {
                 assert_eq!(status, StatusCode::BAD_REQUEST);
                 assert!(api_error.is_none());
@@ -632,7 +645,7 @@ mod tests {
     #[test]
     fn http_error_parses_wrapped_error_envelope() {
         let body = br#"{"error":{"code":"bad_request","message":"invalid","details":"ticker"}}"#;
-        let err = build_http_error(StatusCode::BAD_REQUEST, body, None);
+        let err = build_http_error(StatusCode::BAD_REQUEST, body, None, None);
         match err {
             KalshiError::Http { api_error, .. } => {
                 let api_error = api_error.expect("expected api error");
@@ -844,6 +857,40 @@ mod tests {
             .expect("request succeeds");
         assert!(start.elapsed() >= Duration::from_millis(900));
         assert_eq!(hits.load(Ordering::Relaxed), 2);
+        server.await.expect("server").expect("server ok");
+    }
+
+    #[tokio::test]
+    async fn quote_timeout_conflict_surfaces_x_retry_after() {
+        let (rest_origin, hits, server) = spawn_http_sequence_server(vec![
+            TestHttpResponse::new(
+                StatusCode::CONFLICT,
+                r#"{"code":"quote_timed_out","message":"quoting restricted"}"#,
+            )
+            .with_header("X-Retry-After", "42"),
+        ])
+        .await;
+
+        let client = KalshiRestClient::builder(test_env(rest_origin))
+            .build()
+            .expect("build client");
+        match client.get_exchange_status().await {
+            Err(KalshiError::Http {
+                status,
+                api_error,
+                retry_after,
+                ..
+            }) => {
+                assert_eq!(status, StatusCode::CONFLICT);
+                assert_eq!(
+                    api_error.and_then(|error| error.code).as_deref(),
+                    Some("quote_timed_out")
+                );
+                assert_eq!(retry_after, Some(Duration::from_secs(42)));
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
         server.await.expect("server").expect("server ok");
     }
 

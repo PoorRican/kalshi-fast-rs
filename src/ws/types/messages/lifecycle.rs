@@ -1,8 +1,13 @@
+use crate::rest::Milestone;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 
-/// Market lifecycle message (type: "market_lifecycle_v2")
+/// Market lifecycle message (type: "market_lifecycle_v2",
+/// "multivariate_market_lifecycle" or "cover_market_lifecycle").
+///
+/// Cover-market (`KXRFQ`) messages never carry `additional_metadata` or
+/// `price_ranges`; read title, rules and strike from `GET /markets/{ticker}`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WsMarketLifecycleV2 {
     pub market_ticker: String,
@@ -367,6 +372,73 @@ impl<'a> WsEventFeeUpdateRef<'a> {
             event_ticker: self.event_ticker.into_owned(),
             fee_type_override: self.fee_type_override.map(Cow::into_owned),
             fee_multiplier_override: self.fee_multiplier_override,
+        }
+    }
+}
+
+/// Milestone update message (type: "milestone_updated").
+///
+/// Delivered on the `market_lifecycle_v2` channel when a public milestone
+/// field other than `last_updated_ts` changes. Delivery is best effort;
+/// reconcile with `GET /milestones/{milestone_id}` using `last_updated_ts_us`
+/// as the revision.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdated {
+    /// ID used by Get Milestone.
+    pub milestone_id: String,
+    /// The milestone's `last_updated_ts` at this update, in Unix microseconds.
+    pub last_updated_ts_us: i64,
+    /// The complete public milestone as returned by Get Milestone.
+    pub milestone: Milestone,
+}
+
+/// Milestone update message (type: "milestone_updated").
+///
+/// The nested milestone reuses the owned REST [`Milestone`]; only the ID is
+/// borrowed. Milestone updates are rare metadata events, not a hot path.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdatedRef<'a> {
+    #[serde(borrow)]
+    pub milestone_id: Cow<'a, str>,
+    pub last_updated_ts_us: i64,
+    pub milestone: Milestone,
+}
+
+impl<'a> WsMilestoneUpdatedRef<'a> {
+    pub fn into_owned(self) -> WsMilestoneUpdated {
+        WsMilestoneUpdated {
+            milestone_id: self.milestone_id.into_owned(),
+            last_updated_ts_us: self.last_updated_ts_us,
+            milestone: self.milestone,
+        }
+    }
+}
+
+/// Event finalized message (type: "event_finalized").
+///
+/// Delivered on the `market_lifecycle_v2` channel once every market in an
+/// event has settled, after the `settled` message for the last one.
+/// Multivariate (`KXMVE`) and cover (`KXRFQ`) events do not emit it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalized {
+    pub event_ticker: String,
+    /// Unix seconds; equals the `settled_ts` of the event's last market.
+    pub finalized_ts: i64,
+}
+
+/// Event finalized message (type: "event_finalized").
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalizedRef<'a> {
+    #[serde(borrow)]
+    pub event_ticker: Cow<'a, str>,
+    pub finalized_ts: i64,
+}
+
+impl<'a> WsEventFinalizedRef<'a> {
+    pub fn into_owned(self) -> WsEventFinalized {
+        WsEventFinalized {
+            event_ticker: self.event_ticker.into_owned(),
+            finalized_ts: self.finalized_ts,
         }
     }
 }

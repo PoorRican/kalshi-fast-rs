@@ -180,6 +180,9 @@ pub enum ApiKeyType {
 pub struct ApiKey {
     pub api_key_id: String,
     pub name: String,
+    /// Signing algorithm. Omitted when the algorithm is unknown.
+    #[serde(default)]
+    pub key_type: Option<ApiKeyType>,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub scopes: Vec<String>,
     #[serde(default)]
@@ -514,6 +517,19 @@ impl KalshiRestClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_key_type_is_optional() {
+        let keys: GetApiKeysResponse = serde_json::from_value(serde_json::json!({
+            "api_keys": [
+                {"api_key_id": "a", "name": "n", "key_type": "ed25519", "scopes": ["read"]},
+                {"api_key_id": "b", "name": "n", "scopes": []}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(keys.api_keys[0].key_type, Some(ApiKeyType::Ed25519));
+        assert_eq!(keys.api_keys[1].key_type, None);
+    }
 
     #[test]
     fn generated_key_algorithm_and_subtrader_warning_round_trip() {

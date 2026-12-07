@@ -188,5 +188,17 @@ mod tests {
             serde_json::to_value(MarginChannel::MarketLifecycleV2).unwrap(),
             "market_lifecycle_v2"
         );
+        use crate::ws::protocol::Channel;
+        assert_eq!(
+            serde_json::to_value(MarginChannel::ExchangeStatus).unwrap(),
+            "exchange_status"
+        );
+        assert_eq!(MarginChannel::ExchangeStatus.as_str(), "exchange_status");
+        assert!(!MarginChannel::ExchangeStatus.is_private());
+        let status_only = MarginSubscribeParams {
+            channels: vec![MarginChannel::ExchangeStatus],
+            ..Default::default()
+        };
+        assert!(validate_subscription(&status_only).is_ok());
     }
 }

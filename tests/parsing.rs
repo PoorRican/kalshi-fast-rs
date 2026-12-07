@@ -447,6 +447,7 @@ fn get_balance_response_deserializes() {
     let json = r#"{
         "balance": 100000,
         "portfolio_value": 50000,
+        "portfolio_value_dollars": "500.0081",
         "balance_dollars": "1000.0000",
         "updated_ts": 1700000000
     }"#;
@@ -454,8 +455,22 @@ fn get_balance_response_deserializes() {
     let resp: kalshi_fast::GetBalanceResponse = serde_json::from_str(json).unwrap();
     assert_eq!(resp.balance, 100000);
     assert_eq!(resp.balance_dollars, "1000.0000");
-    assert_eq!(resp.portfolio_value, 50000);
+    #[allow(deprecated)]
+    let legacy = resp.portfolio_value;
+    assert_eq!(legacy, Some(50000));
+    assert_eq!(resp.portfolio_value_dollars.as_deref(), Some("500.0081"));
     assert_eq!(resp.updated_ts, 1700000000);
+
+    // Deprecated cents field absent, and a pre-rollout response without the
+    // dollars field, both still decode.
+    let minimal: kalshi_fast::GetBalanceResponse = serde_json::from_str(
+        r#"{"balance": 1, "balance_dollars": "0.0100", "updated_ts": 1700000000}"#,
+    )
+    .unwrap();
+    #[allow(deprecated)]
+    let legacy = minimal.portfolio_value;
+    assert_eq!(legacy, None);
+    assert_eq!(minimal.portfolio_value_dollars, None);
 }
 
 #[test]
@@ -764,7 +779,8 @@ fn get_positions_response_deserializes() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": true
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -780,6 +796,7 @@ fn get_positions_response_deserializes() {
     let resp: kalshi_fast::GetPositionsResponse = serde_json::from_str(json).unwrap();
     assert_eq!(resp.market_positions.len(), 1);
     assert_eq!(resp.market_positions[0].position_fp, "5.00");
+    assert!(resp.market_positions[0].netting_enabled);
     assert_eq!(resp.event_positions.len(), 1);
     assert_eq!(resp.cursor, Some("abc123".into()));
 }
@@ -795,7 +812,8 @@ fn positions_page_from_response() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": true
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -1355,6 +1373,7 @@ fn multivariate_collections_response_deserializes_typed() {
             }],
             "associated_event_tickers": ["EVT-1"],
             "is_ordered": false,
+            "allowed_leg_misses": 1,
             "is_single_market_per_event": true,
             "is_all_yes": false,
             "size_min": 1,
@@ -1368,6 +1387,11 @@ fn multivariate_collections_response_deserializes_typed() {
     let resp: kalshi_fast::GetMultivariateEventCollectionsResponse =
         serde_json::from_str(json).unwrap();
     assert_eq!(resp.multivariate_contracts.len(), 1);
+    assert_eq!(resp.multivariate_contracts[0].allowed_leg_misses, Some(1));
+    #[allow(deprecated)]
+    let is_ordered = resp.multivariate_contracts[0].is_ordered;
+    assert_eq!(is_ordered, Some(false));
+    assert!(resp.multivariate_contracts[0].extra.is_empty());
     assert_eq!(
         resp.multivariate_contracts[0].associated_events[0].ticker,
         "EVT-1"
@@ -1424,12 +1448,15 @@ fn settlements_deserialize_current_schema() {
     let current: kalshi_fast::GetSettlementsResponse = serde_json::from_str(json).unwrap();
     assert_eq!(current.settlements[0].yes_total_cost_dollars, "0.5500");
     assert_eq!(current.settlements[0].no_total_cost_dollars, "0.0000");
-    assert_eq!(current.settlements[0].revenue, 100);
+    #[allow(deprecated)]
+    let legacy = (current.settlements[0].revenue, current.settlements[0].value);
+    assert_eq!(legacy, (Some(100), Some(99)));
+    assert_eq!(current.settlements[0].revenue_dollars, None);
+    assert_eq!(current.settlements[0].value_dollars, None);
     assert_eq!(
         current.settlements[0].market_result,
         kalshi_fast::SettlementResult::Scalar
     );
-    assert_eq!(current.settlements[0].value, Some(99));
 }
 
 #[test]
