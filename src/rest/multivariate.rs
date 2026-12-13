@@ -66,17 +66,30 @@ pub struct MultivariateEventCollection {
     pub close_date: String,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub associated_events: Vec<AssociatedEvent>,
+    #[deprecated(note = "use associated_events")]
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub associated_event_tickers: Vec<String>,
-    pub is_ordered: bool,
-    pub is_single_market_per_event: bool,
-    pub is_all_yes: bool,
+    /// Always false; combo legs may be submitted in any order.
+    #[deprecated(note = "legacy field, always false")]
+    #[serde(default)]
+    pub is_ordered: Option<bool>,
+    #[deprecated(note = "always false; use size_min/size_max in associated_events")]
+    #[serde(default)]
+    pub is_single_market_per_event: Option<bool>,
+    #[deprecated(note = "always false; use is_yes_only in associated_events")]
+    #[serde(default)]
+    pub is_all_yes: Option<bool>,
     pub size_min: i32,
     pub size_max: i32,
     pub functional_description: String,
     pub price_level_structure: String,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub price_ranges: Vec<PriceRange>,
+    /// Number of selected legs that may lose while a combo from this
+    /// collection still pays Yes; `0` is a standard collection. Omitted only
+    /// when the rule cannot be read: `None` is not a standard collection.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }
@@ -108,6 +121,8 @@ pub struct CreateMarketInMultivariateEventCollectionResponse {
 }
 
 impl KalshiRestClient {
+    /// List collections. `limit` above 200 is clamped by the server; follow
+    /// the returned cursor to read every page.
     pub async fn get_multivariate_event_collections(
         &self,
         params: GetMultivariateEventCollectionsParams,

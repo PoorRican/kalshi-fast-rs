@@ -90,7 +90,7 @@ async fn test_order_lifecycle() {
                     AmendOrderV2Request {
                         ticker: market_ticker.clone(),
                         side: BookSide::Bid,
-                        price: "0.0200".into(),
+                        price: Some("0.0200".into()),
                         count: "1.00".into(),
                         client_order_id: None,
                         updated_client_order_id: None,

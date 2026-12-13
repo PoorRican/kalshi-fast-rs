@@ -371,9 +371,97 @@ impl<'a> WsEventFeeUpdateRef<'a> {
     }
 }
 
+/// Event finalized message (type: "event_finalized").
+///
+/// Delivered on `market_lifecycle_v2` once every market in an event has
+/// settled, after the `settled` message for the last one. Multivariate
+/// (`KXMVE`) and cover (`KXRFQ`) events do not emit it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalized {
+    pub event_ticker: String,
+    /// Unix seconds; equal to the last market's `settled_ts`.
+    pub finalized_ts: i64,
+}
+
+/// Borrowed version of [`WsEventFinalized`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalizedRef<'a> {
+    #[serde(borrow)]
+    pub event_ticker: Cow<'a, str>,
+    pub finalized_ts: i64,
+}
+
+impl<'a> WsEventFinalizedRef<'a> {
+    pub fn into_owned(self) -> WsEventFinalized {
+        WsEventFinalized {
+            event_ticker: self.event_ticker.into_owned(),
+            finalized_ts: self.finalized_ts,
+        }
+    }
+}
+
+/// Milestone updated message (type: "milestone_updated").
+///
+/// Delivered on `market_lifecycle_v2` when a public field on an existing
+/// milestone changes; timestamp-only updates are skipped. Delivery is best
+/// effort, so reconcile with `GET /milestones/{milestone_id}` when needed.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdated {
+    pub milestone_id: String,
+    /// The milestone's `last_updated_ts` at this update, in Unix microseconds.
+    pub last_updated_ts_us: i64,
+    /// The complete public milestone as returned by Get Milestone.
+    pub milestone: crate::rest::Milestone,
+}
+
+/// Borrowed version of [`WsMilestoneUpdated`]. The nested milestone is an
+/// infrequent, map-heavy REST object and is decoded owned.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdatedRef<'a> {
+    #[serde(borrow)]
+    pub milestone_id: Cow<'a, str>,
+    pub last_updated_ts_us: i64,
+    pub milestone: crate::rest::Milestone,
+}
+
+impl<'a> WsMilestoneUpdatedRef<'a> {
+    pub fn into_owned(self) -> WsMilestoneUpdated {
+        WsMilestoneUpdated {
+            milestone_id: self.milestone_id.into_owned(),
+            last_updated_ts_us: self.last_updated_ts_us,
+            milestone: self.milestone,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_finalized_and_milestone_updated_follow_required_sets() {
+        let finalized = r#"{"event_ticker":"KXBTCD-26MAY2018","finalized_ts":1669149841}"#;
+        let borrowed: WsEventFinalizedRef = serde_json::from_str(finalized).unwrap();
+        assert!(matches!(borrowed.event_ticker, Cow::Borrowed(_)));
+        assert_eq!(borrowed.into_owned().finalized_ts, 1669149841);
+        assert!(serde_json::from_str::<WsEventFinalized>(r#"{"event_ticker":"E"}"#).is_err());
+
+        let updated = r#"{"milestone_id":"m","last_updated_ts_us":1796140552100001,
+            "milestone":{"id":"m","category":"Sports","type":"football_game",
+            "start_date":"2026-12-05T18:00:00Z","related_event_tickers":["E"],
+            "primary_event_tickers":["E"],"title":"Texas Tech at Utah",
+            "notification_message":"Game starts soon","details":{"home_team_id":"h"},
+            "source_ids":{},"last_updated_ts":"2026-12-01T15:55:52.100001Z"}}"#;
+        let owned: WsMilestoneUpdated = serde_json::from_str(updated).unwrap();
+        assert_eq!(owned.last_updated_ts_us, 1796140552100001);
+        assert_eq!(owned.milestone.title.as_deref(), Some("Texas Tech at Utah"));
+        let borrowed: WsMilestoneUpdatedRef = serde_json::from_str(updated).unwrap();
+        assert_eq!(
+            borrowed.into_owned().milestone.milestone_type.as_deref(),
+            Some("football_game")
+        );
+        assert!(serde_json::from_str::<WsMilestoneUpdated>(r#"{"milestone_id":"m"}"#).is_err());
+    }
 
     #[test]
     #[allow(deprecated)]

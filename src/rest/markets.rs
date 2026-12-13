@@ -169,8 +169,10 @@ pub struct Market {
     pub status: Option<MarketStatus>,
     #[serde(default)]
     pub market_type: Option<String>,
+    #[deprecated(note = "deprecated by the Kalshi spec; use the event title and yes_sub_title")]
     #[serde(default)]
     pub title: Option<String>,
+    #[deprecated(note = "deprecated by the Kalshi spec; use yes_sub_title")]
     #[serde(default)]
     pub subtitle: Option<String>,
     #[serde(default)]
@@ -198,8 +200,6 @@ pub struct Market {
     pub close_time: Option<String>,
     #[serde(default)]
     pub expected_expiration_time: Option<String>,
-    #[serde(default)]
-    pub expiration_time: Option<String>,
     #[serde(default)]
     pub latest_expiration_time: Option<String>,
     #[serde(default)]
@@ -259,13 +259,17 @@ pub struct Market {
     #[serde(default)]
     pub cap_strike: Option<f64>,
     #[serde(default)]
-    pub functional_strike: Option<String>,
-    #[serde(default)]
     pub custom_strike: Option<Map<String, Value>>,
     #[serde(default)]
     pub mve_collection_ticker: Option<String>,
     #[serde(default)]
     pub mve_selected_legs: Option<Vec<MveSelectedLeg>>,
+    /// For a combo market, the number of selected legs that may lose while
+    /// the market still resolves Yes; `0` is a standard combo. Omitted for
+    /// non-combo markets and for a combo whose collection no longer exists:
+    /// `None` on a combo is not a standard combo, and quotes on it are refused.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub primary_participant_key: Option<String>,
     #[serde(default)]

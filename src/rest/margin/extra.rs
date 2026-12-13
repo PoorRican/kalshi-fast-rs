@@ -103,6 +103,104 @@ pub struct MarginHolidayWindow {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarginMarketScheduleDetails {
     pub kalshi_trading_holidays: Vec<MarginHolidayWindow>,
+    /// Available after schedule synchronization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kalshi_trading_schedule: Option<MarginTradingCronSchedule>,
+}
+
+/// Recurring Kalshi trading hours. Empty cron arrays mean continuous trading
+/// except for closures in `kalshi_trading_holidays`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarginTradingCronSchedule {
+    /// IANA time zone the cron expressions are evaluated in.
+    pub timezone: String,
+    /// Five-field cron expressions; day of week 0 is Sunday.
+    pub open_crons: Vec<String>,
+    pub close_crons: Vec<String>,
+}
+
+/// Corporate action types that pay or collect cash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarginCorporateActionPaymentType {
+    CashDividend,
+    SpecialDividend,
+    SpinOff,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarginCorporateActionPaymentHistoryEntry {
+    /// Matches `id` in `GET /margin/corporate_actions`.
+    pub corporate_action_id: String,
+    #[serde(rename = "type")]
+    pub action_type: MarginCorporateActionPaymentType,
+    pub market_ticker: String,
+    /// The corporate action's execution time.
+    pub payment_time: String,
+    /// Gross dollars before withholding; positive when received.
+    pub payment_amount: String,
+    /// Signed position the payment was computed on.
+    pub quantity: String,
+    /// Required by the spec but nullable.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub subaccount_number: Option<u32>,
+    pub subaccount_type: MarginSubaccountType,
+    /// Subtract from `payment_amount` for the net cash amount.
+    pub withholding_amount: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GetMarginCorporateActionPaymentHistoryResponse {
+    /// Newest first.
+    pub payment_history: Vec<MarginCorporateActionPaymentHistoryEntry>,
+}
+
+/// Side of the position being moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarginPositionSide {
+    Long,
+    Short,
+}
+
+/// Moves a subtrader's position to a subtrader under the FCM error account.
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateMarginFCMPositionTransferRequest {
+    /// `{user_id}_{subtrader_suffix}`.
+    pub source_subtrader_id: String,
+    /// `{error_account_id}_{suffix}`.
+    pub target_subtrader_id: String,
+    /// Supply a ticker or market ID; ticker takes precedence when both are present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub market_id: Option<String>,
+    pub side: MarginPositionSide,
+    pub count: String,
+    /// Dollars per contract with 2-4 decimal places, greater than zero.
+    pub price: String,
+    /// Client-chosen UUID; a repeat from the same source returns 409.
+    pub client_transfer_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateMarginFCMPositionTransferResponse {
+    pub position_transfer_id: String,
+}
+
+/// Zero is allowed and freezes new risk.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateFCMIMCapRequest {
+    pub im_cap: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GetFCMIMCapResponse {
+    /// Absent when no cap is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub im_cap: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_im: Option<String>,
 }
 
 /// The response itself is a map keyed by market ticker, not an envelope.
@@ -638,6 +736,60 @@ impl KalshiRestClient {
         .await
     }
 
+    /// Cash received or paid for cash dividends, special dividends and cash
+    /// spin-offs. Stock split adjustments are not listed.
+    pub async fn get_margin_corporate_action_payment_history(
+        &self,
+        params: GetMarginCorporateActionPaymentHistoryParams,
+    ) -> Result<GetMarginCorporateActionPaymentHistoryResponse, KalshiError> {
+        let path = Self::full_path("/margin/corporate_action_payment_history");
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    pub async fn create_margin_fcm_position_transfer(
+        &self,
+        body: &CreateMarginFCMPositionTransferRequest,
+    ) -> Result<CreateMarginFCMPositionTransferResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/positions/transfers");
+        self.send(Method::POST, &path, Option::<&()>::None, Some(body), true)
+            .await
+    }
+
+    /// Get the account-level initial margin cap.
+    pub async fn get_fcm_im_cap(&self) -> Result<GetFCMIMCapResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/im_cap");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    pub async fn update_fcm_im_cap(
+        &self,
+        body: &UpdateFCMIMCapRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/im_cap");
+        self.send(Method::PUT, &path, Option::<&()>::None, Some(body), true)
+            .await
+    }
+
+    pub async fn delete_fcm_im_cap(&self) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/im_cap");
+        self.send(
+            Method::DELETE,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
     pub async fn create_margin_fcm_subtrader(
         &self,
         body: &CreateMarginFCMSubtraderRequest,
@@ -707,6 +859,84 @@ impl KalshiRestClient {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn corporate_payments_schedule_crons_and_fcm_additions_follow_required_sets() {
+        let entry = json!({
+            "corporate_action_id": "ca", "type": "special_dividend",
+            "market_ticker": "KXAAPLPERP", "payment_time": "2026-11-26T14:30:00Z",
+            "payment_amount": "-1.2500", "quantity": "-5.00",
+            "subaccount_number": null, "subaccount_type": "managed_isolated",
+            "withholding_amount": "0.0000"
+        });
+        let history: GetMarginCorporateActionPaymentHistoryResponse =
+            serde_json::from_value(json!({"payment_history": [entry.clone()]})).unwrap();
+        let payment = &history.payment_history[0];
+        assert_eq!(
+            payment.action_type,
+            MarginCorporateActionPaymentType::SpecialDividend
+        );
+        assert_eq!(payment.subaccount_number, None);
+        assert_eq!(
+            payment.subaccount_type,
+            MarginSubaccountType::ManagedIsolated
+        );
+        let mut missing = entry;
+        missing.as_object_mut().unwrap().remove("subaccount_number");
+        assert!(
+            serde_json::from_value::<MarginCorporateActionPaymentHistoryEntry>(missing).is_err()
+        );
+        assert_eq!(
+            serde_json::to_value(GetMarginCorporateActionPaymentHistoryParams {
+                start_date: "2026-11-01".into(),
+                end_date: "2026-11-30".into(),
+                ticker: None,
+                subaccount: Some(0),
+            })
+            .unwrap(),
+            json!({"start_date": "2026-11-01", "end_date": "2026-11-30", "subaccount": 0})
+        );
+
+        let schedules: GetMarginMarketSchedulesResponse = serde_json::from_value(json!({
+            "KXAAPLPERP": {
+                "kalshi_trading_holidays": [],
+                "kalshi_trading_schedule": {
+                    "timezone": "America/New_York",
+                    "open_crons": ["0 4 * * 1-5"], "close_crons": ["0 20 * * 1-5"]
+                }
+            },
+            "KXBTCPERP": {"kalshi_trading_holidays": []}
+        }))
+        .unwrap();
+        assert_eq!(
+            schedules["KXAAPLPERP"]
+                .kalshi_trading_schedule
+                .as_ref()
+                .unwrap()
+                .open_crons,
+            ["0 4 * * 1-5"]
+        );
+        assert!(schedules["KXBTCPERP"].kalshi_trading_schedule.is_none());
+
+        let transfer = CreateMarginFCMPositionTransferRequest {
+            source_subtrader_id: "u_a".into(),
+            target_subtrader_id: "e_b".into(),
+            ticker: Some("KXBTCPERP".into()),
+            market_id: None,
+            side: MarginPositionSide::Short,
+            count: "1.00".into(),
+            price: "63000.00".into(),
+            client_transfer_id: "00000000-0000-4000-8000-000000000000".into(),
+        };
+        let value = serde_json::to_value(&transfer).unwrap();
+        assert_eq!(value["side"], "short");
+        assert!(value.get("market_id").is_none());
+        let cap: GetFCMIMCapResponse = serde_json::from_value(json!({})).unwrap();
+        assert!(cap.im_cap.is_none() && cap.current_im.is_none());
+        for wire in ["managed_isolated", "swaps"] {
+            assert!(serde_json::from_value::<MarginSubaccountType>(json!(wire)).is_ok());
+        }
+    }
 
     #[test]
     fn exit_trigger_writes_preserve_family_and_append_fields() {

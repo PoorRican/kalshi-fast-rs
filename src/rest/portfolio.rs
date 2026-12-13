@@ -33,7 +33,14 @@ pub struct IndexedBalance {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetBalanceResponse {
     pub balance: i64,
-    pub portfolio_value: i64,
+    /// Whole cents, rounded down. Listed as required by the spec but modeled
+    /// as optional so its eventual removal is not a second break.
+    #[deprecated(note = "use portfolio_value_dollars")]
+    #[serde(default)]
+    pub portfolio_value: Option<i64>,
+    /// On every current response, but not listed as required by the spec.
+    #[serde(default)]
+    pub portfolio_value_dollars: Option<FixedPointDollars>,
     pub updated_ts: i64,
     pub balance_dollars: FixedPointDollars,
     /// Omitted for subaccount-restricted API keys.
@@ -76,8 +83,19 @@ pub struct GetPositionsParams {
     pub subaccount: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settlement_status: Option<SettlementStatusFilter>,
+    /// Omit for the default ordering. Keep unchanged while paginating.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort_by: Option<PositionsSortBy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exchange_index: Option<i32>,
+}
+
+/// Ordering of event groups on `GET /portfolio/positions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PositionsSortBy {
+    /// Ascending event ticker.
+    EventTicker,
 }
 
 impl GetPositionsParams {
@@ -103,6 +121,10 @@ pub struct MarketPosition {
     pub realized_pnl_dollars: FixedPointDollars,
     pub fees_paid_dollars: FixedPointDollars,
     pub last_updated_ts: String,
+    /// Whether netting applies to this position's event. Fixed at the
+    /// subaccount's first order in the event, so it can differ from the
+    /// subaccount's current netting setting.
+    pub netting_enabled: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -144,6 +166,9 @@ pub enum SettlementResult {
     Yes,
     No,
     Scalar,
+    /// The spec's empty-string result.
+    #[serde(rename = "")]
+    Unset,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -156,11 +181,25 @@ pub struct Settlement {
     pub yes_total_cost_dollars: FixedPointDollars,
     pub no_count_fp: FixedPointCount,
     pub no_total_cost_dollars: FixedPointDollars,
-    pub revenue: i64,
+    /// Whole cents, rounded down. Listed as required by the spec but modeled
+    /// as optional so its eventual removal is not a second break.
+    #[deprecated(note = "use revenue_dollars")]
+    #[serde(default)]
+    pub revenue: Option<i64>,
+    /// Exact total payout. On every current response, but not listed as
+    /// required by the spec.
+    #[serde(default)]
+    pub revenue_dollars: Option<FixedPointDollars>,
     pub settled_time: String,
     pub fee_cost: FixedPointDollars,
+    /// Whole cents, rounded down; a sub-cent scalar payout reads `0`.
+    #[deprecated(note = "use value_dollars")]
     #[serde(default)]
     pub value: Option<i64>,
+    /// Exact payout of one YES contract. Omitted, like `value`, when the
+    /// market has no recorded settlement value: `None` is not `"0.0000"`.
+    #[serde(default)]
+    pub value_dollars: Option<FixedPointDollars>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -196,10 +235,10 @@ pub struct Fill {
     pub trade_id: String,
     pub ticker: String,
     pub market_ticker: String,
-    /// Deprecated; use `outcome_side`.
+    #[deprecated(note = "use outcome_side or book_side")]
     #[serde(default)]
     pub side: Option<YesNo>,
-    /// Deprecated; use `book_side`.
+    #[deprecated(note = "use outcome_side or book_side")]
     #[serde(default)]
     pub action: Option<BuySell>,
     pub outcome_side: YesNo,
@@ -263,7 +302,14 @@ pub struct GetFillsResponse {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetPortfolioRestingOrderTotalValueResponse {
-    pub total_resting_order_value: i64,
+    /// Whole cents, rounded down. Listed as required by the spec but modeled
+    /// as optional so its eventual removal is not a second break.
+    #[deprecated(note = "use total_resting_order_value_dollars")]
+    #[serde(default)]
+    pub total_resting_order_value: Option<i64>,
+    /// On every current response, but not listed as required by the spec.
+    #[serde(default)]
+    pub total_resting_order_value_dollars: Option<FixedPointDollars>,
     pub resting_order_value_breakdown: Vec<IndexedBalance>,
 }
 /// Exchange instance between which funds may be transferred.
@@ -310,6 +356,9 @@ pub struct IntraExchangeInstanceTransferResponse {
 pub enum IntraExchangeInstanceTransferStatus {
     Pending,
     Complete,
+    /// Refused after it was requested: the amount returns to the source
+    /// balance and never reaches the destination.
+    Failed,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -420,6 +469,9 @@ pub enum PaymentType {
     Crypto,
     Debit,
     Apm,
+    BankTransfer,
+    /// Deposits only.
+    CashVoucher,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -489,6 +541,61 @@ pub struct SetTargetBalanceAllocationRequest {
     pub allocations: Vec<TargetBalanceAllocation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resting_margin_reservation: Option<RestingMarginReservation>,
+}
+
+/// A subaccount's order-group multiplier for one market.
+///
+/// Each contract filled in the market adds `multiplier` to the rolling
+/// 15-second total of the order's group. Markets without one count 1 per
+/// contract; `0` exempts the market. Cleared when the market settles.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    pub subaccount_number: u32,
+    /// 0 to 10,000.
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+/// Omit `subaccount` to list every subaccount's multipliers.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct GetOrderGroupMultipliersParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subaccount: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+/// `subaccount` is sent as a query parameter and defaults to 0.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct UpdateOrderGroupMultiplierParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subaccount: Option<u32>,
+}
+
+/// `1` restores the default and `0` exempts the market. Applies to fills
+/// after the update.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    pub multiplier: u32,
+}
+
+impl UpdateOrderGroupMultiplierRequest {
+    pub const MAX_MULTIPLIER: u32 = 10_000;
+
+    pub fn validate(&self) -> Result<(), KalshiError> {
+        if self.multiplier > Self::MAX_MULTIPLIER {
+            return Err(KalshiError::InvalidParams(
+                "PUT /portfolio/order_group_multipliers: multiplier must be 0..=10000".to_string(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl KalshiRestClient {
@@ -614,6 +721,32 @@ impl KalshiRestClient {
             true,
         )
         .await
+    }
+
+    /// List order-group multipliers. Prediction markets only.
+    ///
+    /// **Requires auth.**
+    pub async fn get_order_group_multipliers(
+        &self,
+        params: GetOrderGroupMultipliersParams,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Set a market's order-group multiplier for a subaccount.
+    ///
+    /// **Requires auth.**
+    pub async fn update_order_group_multiplier(
+        &self,
+        params: UpdateOrderGroupMultiplierParams,
+        request: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<super::account::EmptyResponse, KalshiError> {
+        request.validate()?;
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        self.send(Method::PUT, &path, Some(&params), Some(&request), true)
+            .await
     }
 
     /// List open positions. Supports cursor pagination.
@@ -861,8 +994,92 @@ impl KalshiRestClient {
 
 #[cfg(test)]
 mod tests {
+    #![allow(deprecated)]
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn dollar_fields_replace_deprecated_cent_fields() {
+        let balance: GetBalanceResponse = serde_json::from_value(json!({
+            "balance": 100, "balance_dollars": "1.0000", "portfolio_value": 12,
+            "portfolio_value_dollars": "0.1234", "updated_ts": 5
+        }))
+        .unwrap();
+        assert_eq!(balance.portfolio_value, Some(12));
+        assert_eq!(balance.portfolio_value_dollars.as_deref(), Some("0.1234"));
+        let old: GetBalanceResponse = serde_json::from_value(json!({
+            "balance": 100, "balance_dollars": "1.0000", "updated_ts": 5
+        }))
+        .unwrap();
+        assert_eq!(old.portfolio_value, None);
+        assert_eq!(old.portfolio_value_dollars, None);
+
+        let total: GetPortfolioRestingOrderTotalValueResponse = serde_json::from_value(json!({
+            "total_resting_order_value": 1,
+            "total_resting_order_value_dollars": "0.0150",
+            "resting_order_value_breakdown": [{"exchange_index": 0, "balance": "0.0150"}]
+        }))
+        .unwrap();
+        assert_eq!(total.total_resting_order_value, Some(1));
+        assert_eq!(
+            total.total_resting_order_value_dollars.as_deref(),
+            Some("0.0150")
+        );
+    }
+
+    #[test]
+    fn positions_sort_and_netting_flag() {
+        let params = GetPositionsParams {
+            sort_by: Some(PositionsSortBy::EventTicker),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            json!({"sort_by": "event_ticker"})
+        );
+        let value = json!({
+            "ticker": "T", "exchange_index": 0, "total_traded_dollars": "1.0000",
+            "position_fp": "-2.00", "market_exposure_dollars": "0.5000",
+            "realized_pnl_dollars": "0.0000", "fees_paid_dollars": "0.0100",
+            "last_updated_ts": "2026-12-01T00:00:00Z", "netting_enabled": true
+        });
+        let position: MarketPosition = serde_json::from_value(value.clone()).unwrap();
+        assert!(position.netting_enabled);
+        let mut missing = value;
+        missing.as_object_mut().unwrap().remove("netting_enabled");
+        assert!(serde_json::from_value::<MarketPosition>(missing).is_err());
+    }
+
+    #[test]
+    fn order_group_multiplier_shapes_and_range() {
+        let response: GetOrderGroupMultipliersResponse = serde_json::from_value(json!({
+            "order_group_multipliers": [{
+                "market_ticker": "T", "subaccount_number": 3, "multiplier": 0,
+                "exchange_index": 1, "last_updated_ts": "2026-12-17T00:00:00Z"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(response.order_group_multipliers[0].multiplier, 0);
+        assert_eq!(response.order_group_multipliers[0].subaccount_number, 3);
+        let mut request = UpdateOrderGroupMultiplierRequest {
+            market_ticker: "T".into(),
+            multiplier: 10_000,
+        };
+        assert!(request.validate().is_ok());
+        assert_eq!(
+            serde_json::to_value(&request).unwrap(),
+            json!({"market_ticker": "T", "multiplier": 10000})
+        );
+        request.multiplier = 10_001;
+        assert!(request.validate().is_err());
+        assert_eq!(
+            serde_json::to_value(UpdateOrderGroupMultiplierParams {
+                subaccount: Some(2)
+            })
+            .unwrap(),
+            json!({"subaccount": 2})
+        );
+    }
 
     #[test]
     fn fills_require_direction_and_preserve_fractional_precision() {
@@ -915,6 +1132,15 @@ mod tests {
         assert_eq!(deposit.status, PaymentStatus::Pending);
         assert_eq!(deposit.payment_type, PaymentType::Ach);
         assert_eq!(deposit.finalized_ts, None);
+        for (wire, expected) in [
+            ("bank_transfer", PaymentType::BankTransfer),
+            ("cash_voucher", PaymentType::CashVoucher),
+        ] {
+            assert_eq!(
+                serde_json::from_value::<PaymentType>(json!(wire)).unwrap(),
+                expected
+            );
+        }
         assert!(serde_json::from_value::<PaymentStatus>(json!("unknown")).is_err());
     }
     #[test]
@@ -930,6 +1156,21 @@ mod tests {
         .unwrap();
         assert_eq!(settlement.market_result, SettlementResult::Scalar);
         assert_eq!(settlement.value, None);
+        assert_eq!(settlement.value_dollars, None);
+        assert_eq!(settlement.revenue, Some(31));
+        let sub_cent: Settlement = serde_json::from_value(json!({
+            "ticker": "T", "exchange_index": 1, "event_ticker": "E",
+            "market_result": "", "yes_count_fp": "1.00",
+            "yes_total_cost_dollars": "0.0000", "no_count_fp": "0.00",
+            "no_total_cost_dollars": "0.0000", "revenue": 0,
+            "revenue_dollars": "0.0081", "value": 0, "value_dollars": "0.0081",
+            "settled_time": "2026-01-01T00:00:00Z", "fee_cost": "0.0000"
+        }))
+        .unwrap();
+        assert_eq!(sub_cent.market_result, SettlementResult::Unset);
+        assert_eq!(sub_cent.value, Some(0));
+        assert_eq!(sub_cent.value_dollars.as_deref(), Some("0.0081"));
+        assert_eq!(sub_cent.revenue_dollars.as_deref(), Some("0.0081"));
         assert!(
             serde_json::from_value::<GetFillsResponse>(json!({
                 "fills": null, "cursor": ""
@@ -960,8 +1201,16 @@ mod tests {
             transfer.status,
             IntraExchangeInstanceTransferStatus::Complete
         );
+        let mut failed = value.clone();
+        failed["status"] = json!("failed");
+        assert_eq!(
+            serde_json::from_value::<IntraExchangeInstanceTransfer>(failed)
+                .unwrap()
+                .status,
+            IntraExchangeInstanceTransferStatus::Failed
+        );
         let mut bad = value;
-        bad["status"] = json!("failed");
+        bad["status"] = json!("reversed");
         assert!(serde_json::from_value::<IntraExchangeInstanceTransfer>(bad).is_err());
     }
 }

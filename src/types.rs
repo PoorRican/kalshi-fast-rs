@@ -118,11 +118,17 @@ impl<'de> Deserialize<'de> for AnyJson {
     }
 }
 
+/// The error object of a REST error body.
+///
+/// Kalshi returns it under `error` in most cases, at the top level for some
+/// requests that fail to parse or validate, or as a lone top-level `msg` for
+/// some path/query parameters; all three decode into this type, with `msg`
+/// read as `message`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ErrorResponse {
     #[serde(default)]
     pub code: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "msg")]
     pub message: Option<String>,
     #[serde(default)]
     pub details: Option<String>,

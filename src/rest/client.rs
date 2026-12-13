@@ -610,6 +610,23 @@ mod tests {
     }
 
     #[test]
+    fn http_error_parses_top_level_msg_body() {
+        let body = br#"{"msg":"Query argument tickers is required, but not found"}"#;
+        let err = build_http_error(StatusCode::BAD_REQUEST, body, None);
+        match err {
+            KalshiError::Http { api_error, .. } => {
+                let api_error = api_error.expect("expected parsed msg body");
+                assert_eq!(api_error.code, None);
+                assert_eq!(
+                    api_error.message.as_deref(),
+                    Some("Query argument tickers is required, but not found")
+                );
+            }
+            other => panic!("unexpected error: {:?}", other),
+        }
+    }
+
+    #[test]
     fn http_error_handles_non_json_body() {
         let body = b"plain error body";
         let err = build_http_error(StatusCode::BAD_REQUEST, body, None);

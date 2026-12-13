@@ -24,8 +24,8 @@ pub struct Trade {
     pub count_fp: FixedPointCount,
     pub yes_price_dollars: FixedPointDollars,
     pub no_price_dollars: FixedPointDollars,
-    /// Deprecated 2026-05-07. Use `taker_outcome_side` / `taker_book_side`.
-    /// Optional to tolerate eventual removal by the exchange.
+    /// Deprecated 2026-05-07. Optional to tolerate eventual removal by the exchange.
+    #[deprecated(note = "use taker_outcome_side or taker_book_side")]
     #[serde(default)]
     pub taker_side: Option<TradeTakerSide>,
     /// Normalized taker outcome side (yes | no).
@@ -80,6 +80,7 @@ pub struct GetHistoricalMarketsParams {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GetHistoricalFillsParams {
+    /// One market ticker, or a comma-separated list of up to 100.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticker: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -323,7 +324,9 @@ mod tests {
         });
         let trade: Trade = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(trade.count_fp, "1.25");
-        assert!(trade.taker_side.is_none());
+        #[allow(deprecated)]
+        let legacy_taker_side = trade.taker_side;
+        assert!(legacy_taker_side.is_none());
         value.as_object_mut().unwrap().remove("taker_book_side");
         assert!(serde_json::from_value::<Trade>(value).is_err());
     }
