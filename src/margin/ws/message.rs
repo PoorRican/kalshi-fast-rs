@@ -1,4 +1,5 @@
 use crate::error::KalshiError;
+use crate::rest::MarginSubaccountType;
 use serde::Deserialize;
 
 // ---------------------------------------------------------------------------
@@ -22,6 +23,7 @@ pub enum MarginDataMessage {
     OrderbookSnapshot(MarginEnvelope<OrderbookSnapshotMsg>),
     CorporateActionsDelta(MarginEnvelope<CorporateActionsDeltaMsg>),
     MarketLifecycleV2(MarginEnvelope<MarketLifecycleV2Msg>),
+    ExchangeStatus(MarginEnvelope<ExchangeStatusMsg>),
     // -- control messages ----------------------------------------------------
     Subscribed {
         id: Option<u64>,
@@ -109,6 +111,7 @@ impl MarginDataMessage {
             Self::OrderbookSnapshot(e) => e.sending_ts_ms,
             Self::CorporateActionsDelta(e) => e.sending_ts_ms,
             Self::MarketLifecycleV2(e) => e.sending_ts_ms,
+            Self::ExchangeStatus(e) => e.sending_ts_ms,
             Self::Subscribed { sending_ts_ms, .. }
             | Self::Unsubscribed { sending_ts_ms, .. }
             | Self::Ok { sending_ts_ms, .. }
@@ -143,6 +146,8 @@ enum MarginWireMessage {
     CorporateActionsDelta(SequencedMarginEnvelope<CorporateActionsDeltaMsg>),
     #[serde(rename = "market_lifecycle_v2")]
     MarketLifecycleV2(SequencedMarginEnvelope<MarketLifecycleV2Msg>),
+    #[serde(rename = "exchange_status")]
+    ExchangeStatus(SequencedMarginEnvelope<ExchangeStatusMsg>),
     #[serde(rename = "subscribed")]
     Subscribed {
         id: Option<u64>,
@@ -195,6 +200,7 @@ impl From<MarginWireMessage> for MarginDataMessage {
             MarginWireMessage::OrderGroupUpdates(e) => Self::OrderGroupUpdates(e.into()),
             MarginWireMessage::CorporateActionsDelta(e) => Self::CorporateActionsDelta(e.into()),
             MarginWireMessage::MarketLifecycleV2(e) => Self::MarketLifecycleV2(e.into()),
+            MarginWireMessage::ExchangeStatus(e) => Self::ExchangeStatus(e.into()),
             MarginWireMessage::Subscribed {
                 id,
                 sid,
@@ -374,6 +380,8 @@ pub enum MarginLastUpdateReason {
     Trade,
     PostOnlyCrossCancel,
     ReduceOnlyCancel,
+    /// The overnight settlement band canceled a resting order priced outside it.
+    SettlementBoundsCancel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -432,6 +440,9 @@ pub struct OrderbookDeltaMsg {
     pub client_order_id: Option<String>,
     #[serde(default)]
     pub subaccount: Option<i64>,
+    /// Present only when the subaccount number is.
+    #[serde(default)]
+    pub subaccount_type: Option<MarginSubaccountType>,
     #[serde(default)]
     pub ts_ms: Option<i64>,
 }
@@ -490,6 +501,10 @@ pub struct TradeMsg {
     pub price: String,
     pub count: String,
     pub taker_side: MarginSide,
+    /// True when matched off book as a block trade. Required by the schema
+    /// but unannounced in the changelog.
+    #[serde(default)]
+    pub is_block_trade: Option<bool>,
     pub ts_ms: i64,
 }
 
@@ -513,6 +528,9 @@ pub struct FillMsg {
     pub post_position: String,
     #[serde(default)]
     pub subaccount: Option<i64>,
+    /// Present only when the subaccount number is.
+    #[serde(default)]
+    pub subaccount_type: Option<MarginSubaccountType>,
     pub order_source: MarginOrderSource,
 }
 
@@ -544,6 +562,9 @@ pub struct UserOrderMsg {
     pub last_update_reason: Option<MarginLastUpdateReason>,
     #[serde(default)]
     pub subaccount_number: Option<i64>,
+    /// Present only when the subaccount number is.
+    #[serde(default)]
+    pub subaccount_type: Option<MarginSubaccountType>,
     pub order_source: MarginOrderSource,
 }
 
@@ -655,6 +676,19 @@ pub struct MarketLifecycleV2Msg {
     pub market_ticker: String,
     pub event_type: MarginMarketLifecycleEventType,
     pub is_deactivated: bool,
+}
+
+/// Exchange-wide pause/resume (type: "exchange_status"). Trading messages
+/// carry `trading_active`; exchange status messages carry `exchange_active`.
+/// Trading is open only while both are true. There is no snapshot: read
+/// `GET /margin/exchange/status` after subscribing and after every reconnect.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ExchangeStatusMsg {
+    #[serde(default)]
+    pub exchange_active: Option<bool>,
+    #[serde(default)]
+    pub trading_active: Option<bool>,
+    pub ts_ms: i64,
 }
 
 #[cfg(test)]

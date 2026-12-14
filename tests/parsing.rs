@@ -1,4 +1,5 @@
 //! Unit tests for REST type serialization/deserialization.
+#![allow(deprecated)]
 
 pub(crate) use cargo_husky as _;
 use kalshi_fast::{
@@ -454,7 +455,8 @@ fn get_balance_response_deserializes() {
     let resp: kalshi_fast::GetBalanceResponse = serde_json::from_str(json).unwrap();
     assert_eq!(resp.balance, 100000);
     assert_eq!(resp.balance_dollars, "1000.0000");
-    assert_eq!(resp.portfolio_value, 50000);
+    assert_eq!(resp.portfolio_value, Some(50000));
+    assert_eq!(resp.portfolio_value_dollars, None);
     assert_eq!(resp.updated_ts, 1700000000);
 }
 
@@ -764,7 +766,8 @@ fn get_positions_response_deserializes() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": false
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -795,7 +798,8 @@ fn positions_page_from_response() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": false
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -1424,7 +1428,7 @@ fn settlements_deserialize_current_schema() {
     let current: kalshi_fast::GetSettlementsResponse = serde_json::from_str(json).unwrap();
     assert_eq!(current.settlements[0].yes_total_cost_dollars, "0.5500");
     assert_eq!(current.settlements[0].no_total_cost_dollars, "0.0000");
-    assert_eq!(current.settlements[0].revenue, 100);
+    assert_eq!(current.settlements[0].revenue, Some(100));
     assert_eq!(
         current.settlements[0].market_result,
         kalshi_fast::SettlementResult::Scalar
@@ -1482,4 +1486,173 @@ fn queue_positions_forecast_and_structured_targets_deserialize_typed() {
         targets.structured_targets[0].target_type.as_deref(),
         Some("politics")
     );
+}
+
+// ============================================================================
+// 2026-12-14 refresh (OpenAPI 3.40.0)
+// ============================================================================
+
+#[test]
+fn market_drops_removed_fields_and_reads_allowed_leg_misses() {
+    let market: kalshi_fast::Market = serde_json::from_value(serde_json::json!({
+        "ticker": "KXMVE-1",
+        "mve_collection_ticker": "KXMVE",
+        "allowed_leg_misses": 1,
+        "latest_expiration_time": "2026-12-31T00:00:00Z",
+        "expiration_time": "2026-12-31T00:00:00Z",
+        "functional_strike": "legacy"
+    }))
+    .unwrap();
+    assert_eq!(market.allowed_leg_misses, Some(1));
+    assert_eq!(
+        market.latest_expiration_time.as_deref(),
+        Some("2026-12-31T00:00:00Z")
+    );
+    // Removed from the schema: no typed field, but a stray value is not an error.
+    assert!(market.extra.contains_key("expiration_time"));
+    assert!(market.extra.contains_key("functional_strike"));
+
+    let standard: kalshi_fast::Market =
+        serde_json::from_value(serde_json::json!({"ticker": "T"})).unwrap();
+    assert_eq!(standard.allowed_leg_misses, None);
+}
+
+#[test]
+fn collection_legacy_flags_are_optional_and_leg_misses_typed() {
+    let mut value = serde_json::json!({
+        "collection_ticker": "KXMVE", "series_ticker": "KXMVE", "title": "t",
+        "description": "d", "open_date": "2026-01-01T00:00:00Z",
+        "close_date": "2027-01-01T00:00:00Z", "associated_events": [],
+        "associated_event_tickers": ["E"], "is_ordered": false,
+        "is_single_market_per_event": false, "is_all_yes": false,
+        "size_min": 2, "size_max": 10, "functional_description": "f",
+        "price_level_structure": "linear_cent", "price_ranges": [],
+        "allowed_leg_misses": 0
+    });
+    let collection: kalshi_fast::MultivariateEventCollection =
+        serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(collection.allowed_leg_misses, Some(0));
+    assert_eq!(collection.is_ordered, Some(false));
+
+    let object = value.as_object_mut().unwrap();
+    for legacy in [
+        "associated_event_tickers",
+        "is_ordered",
+        "is_single_market_per_event",
+        "is_all_yes",
+        "allowed_leg_misses",
+    ] {
+        object.remove(legacy);
+    }
+    let collection: kalshi_fast::MultivariateEventCollection =
+        serde_json::from_value(value).unwrap();
+    assert!(collection.associated_event_tickers.is_empty());
+    assert_eq!(collection.is_all_yes, None);
+    // Absent is "unknown rule", never an implied standard collection.
+    assert_eq!(collection.allowed_leg_misses, None);
+}
+
+#[test]
+fn quote_stats_multipliers_and_api_key_type_deserialize() {
+    let stats: kalshi_fast::GetQuoteStatsResponse = serde_json::from_value(serde_json::json!({
+        "single": {"accepted_count": 10, "confirmed_count": 8, "penalized_count": 1},
+        "batch": {"accepted_count": 0, "confirmed_count": 0, "penalized_count": 0}
+    }))
+    .unwrap();
+    assert_eq!(stats.single.penalized_count, 1);
+    assert_eq!(stats.last_burst_started_ts, None);
+    assert!(
+        serde_json::from_value::<kalshi_fast::GetQuoteStatsResponse>(serde_json::json!({
+            "single": {"accepted_count": 10, "confirmed_count": 8, "penalized_count": 1}
+        }))
+        .is_err()
+    );
+
+    let multipliers: kalshi_fast::GetOrderGroupMultipliersResponse =
+        serde_json::from_value(serde_json::json!({"order_group_multipliers": [{
+            "market_ticker": "T", "subaccount_number": 0, "multiplier": 10000,
+            "exchange_index": 0, "last_updated_ts": "2026-12-11T00:00:00Z"
+        }]}))
+        .unwrap();
+    assert_eq!(multipliers.order_group_multipliers[0].multiplier, 10000);
+    let mut update = kalshi_fast::UpdateOrderGroupMultiplierRequest {
+        market_ticker: "T".into(),
+        multiplier: 0,
+    };
+    assert!(update.validate().is_ok());
+    assert_eq!(
+        serde_json::to_value(&update).unwrap(),
+        serde_json::json!({"market_ticker": "T", "multiplier": 0})
+    );
+    update.multiplier = 10_001;
+    assert!(update.validate().is_err());
+
+    let keys: kalshi_fast::GetApiKeysResponse = serde_json::from_value(serde_json::json!({
+        "api_keys": [
+            {"api_key_id": "a", "name": "n", "key_type": "ed25519", "scopes": ["read"]},
+            {"api_key_id": "b", "name": "n", "scopes": ["read", "write::trade"]}
+        ]
+    }))
+    .unwrap();
+    assert_eq!(
+        keys.api_keys[0].key_type,
+        Some(kalshi_fast::ApiKeyType::Ed25519)
+    );
+    assert_eq!(keys.api_keys[1].key_type, None);
+}
+
+#[test]
+fn rfq_quote_request_and_incentive_listings_follow_december_shapes() {
+    let quote = kalshi_fast::CreateQuoteRequest {
+        rfq_id: "rfq".into(),
+        yes_bid: "0.4000".into(),
+        no_bid: "0.0000".into(),
+        rest_remainder: false,
+        post_only: None,
+        subaccount: None,
+        allowed_leg_misses: Some(1),
+    };
+    assert_eq!(
+        serde_json::to_value(&quote).unwrap()["allowed_leg_misses"],
+        1
+    );
+
+    let params = kalshi_fast::GetIncentiveProgramsParams {
+        series_ticker: Some("KXBTC".into()),
+        event_ticker: Some("KXBTC-26DEC".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&params).unwrap(),
+        serde_json::json!({"series_ticker": "KXBTC", "event_ticker": "KXBTC-26DEC"})
+    );
+
+    let schedules: kalshi_fast::GetIncentiveSchedulesResponse =
+        serde_json::from_value(serde_json::json!({"schedules": [{
+            "series_ticker": "KXBTC", "series_title": "Bitcoin", "series_category": "Crypto",
+            "event_ticker": "", "event_title": "", "incentive_type": "liquidity",
+            "source": "job", "reward": 100000, "window_days": 0,
+            "discount_factor_bps": null, "target_size_fp": null, "ends": null,
+            "description": "d", "all_markets": true,
+            "posted_ts": "2026-11-19T00:00:00Z", "updated_ts": "2026-11-20T00:00:00Z"
+        }]}))
+        .unwrap();
+    assert!(schedules.schedules[0].all_markets);
+    assert_eq!(schedules.schedules[0].ends, None);
+
+    let dlp: kalshi_fast::GetDlpProgramsResponse = serde_json::from_value(serde_json::json!({
+        "bidding_periods": [{
+            "id": "p", "category": "c", "title": "t", "series_tickers": ["KXBTC"],
+            "period_start": "2027-01-01T00:00:00Z", "period_end": "2027-02-01T00:00:00Z",
+            "target_dlps": 3, "closes_ts": "2026-12-20T00:00:00Z"
+        }],
+        "incentivized_series": [{
+            "id": "q", "category": "c", "title": "t", "series_tickers": [],
+            "period_start": "2026-12-01T00:00:00Z", "period_end": "2027-01-01T00:00:00Z",
+            "selected_dlps": 2
+        }]
+    }))
+    .unwrap();
+    assert_eq!(dlp.bidding_periods[0].target_dlps, 3);
+    assert_eq!(dlp.incentivized_series[0].selected_dlps, 2);
 }

@@ -96,6 +96,7 @@ pub struct EventData {
     pub title: Option<String>,
     #[serde(default)]
     pub sub_title: Option<String>,
+    #[deprecated(note = "use the series-level category")]
     #[serde(default)]
     pub category: Option<String>,
     #[serde(default)]
@@ -144,6 +145,8 @@ pub struct GetEventParams {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetEventResponse {
     pub event: EventData,
+    /// Still returned; empty when absent.
+    #[deprecated(note = "request with_nested_markets and read event.markets")]
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub markets: Vec<Market>,
     #[serde(default, flatten)]

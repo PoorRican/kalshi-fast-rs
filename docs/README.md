@@ -3,8 +3,10 @@
 ## Spec Notes
 - Spec notes: `docs/spec-parity.md`
 
-The unreleased `0.11.0` refresh is source-breaking (deprecated `no_sub_title` and
-Perps `exchange_index` are now optional and `#[deprecated]`) on top of the `0.10.0` cutover. The
+The unreleased `0.12.0` refresh is source-breaking on top of `0.11.0`: removed
+`Market::expiration_time`/`functional_strike`, optional amend `price`, and
+deprecated cent fields that are now `Option` plus `#[deprecated]` (read the
+`_dollars` fields instead). See the `Breaking` list in the changelog. The
 compatibility tuple in [`CHANGELOG.md`](../CHANGELOG.md) records the exact
 published Predictions and perps specifications, rather than treating the crate
 version or unchanged AsyncAPI version as a freshness signal.

@@ -1,7 +1,8 @@
 use crate::rest::events::GetEventForecastPercentileHistoryParams;
 use crate::rest::rate_limit::{RateLimitConfig, RateLimitTier, RateLimiter, rate_limit_kind};
 use crate::rest::retry::{
-    RetryConfig, build_http_error, retry_after_delay, retryable_reqwest_error, retryable_status,
+    RetryConfig, build_http_error, is_standing_limit_429, retry_after_delay,
+    retryable_reqwest_error, retryable_status,
 };
 use crate::rest::structured_targets::GetStructuredTargetsParams;
 use crate::{KalshiAuth, KalshiEnvironment, KalshiError, REST_PREFIX};
@@ -322,10 +323,10 @@ impl KalshiRestClient {
                         .and_then(|v| v.to_str().ok())
                         .map(|s| s.to_string());
 
-                    let retry_after = if status == StatusCode::TOO_MANY_REQUESTS {
-                        retry_after_delay(&headers)
-                    } else {
+                    let retry_after = if status.is_success() {
                         None
+                    } else {
+                        retry_after_delay(&headers)
                     };
                     let bytes = resp.bytes().await?;
 
@@ -346,11 +347,14 @@ impl KalshiRestClient {
 
                     let should_retry = retry_number < self.retry_config.max_retries
                         && self.retry_config.allows_method(&method)
-                        && retryable_status(status);
+                        && retryable_status(status)
+                        && !(status == StatusCode::TOO_MANY_REQUESTS
+                            && is_standing_limit_429(&bytes));
 
                     if should_retry {
                         retry_number = retry_number.saturating_add(1);
                         let delay = retry_after
+                            .filter(|_| status == StatusCode::TOO_MANY_REQUESTS)
                             .unwrap_or_else(|| self.retry_config.backoff_delay(retry_number));
                         if !delay.is_zero() {
                             sleep(delay).await;
@@ -358,7 +362,7 @@ impl KalshiRestClient {
                         continue;
                     }
 
-                    return Err(build_http_error(status, &bytes, request_id));
+                    return Err(build_http_error(status, &bytes, request_id, retry_after));
                 }
                 Err(err) => {
                     let should_retry = retry_number < self.retry_config.max_retries
@@ -590,6 +594,7 @@ mod tests {
             StatusCode::TOO_MANY_REQUESTS,
             body,
             Some("req-1".to_string()),
+            Some(Duration::from_secs(7)),
         );
         match err {
             KalshiError::Http {
@@ -597,7 +602,9 @@ mod tests {
                 api_error,
                 raw_body,
                 request_id,
+                retry_after,
             } => {
+                assert_eq!(retry_after, Some(Duration::from_secs(7)));
                 assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
                 assert_eq!(request_id.as_deref(), Some("req-1"));
                 assert!(raw_body.contains("rate_limit"));
@@ -612,13 +619,14 @@ mod tests {
     #[test]
     fn http_error_handles_non_json_body() {
         let body = b"plain error body";
-        let err = build_http_error(StatusCode::BAD_REQUEST, body, None);
+        let err = build_http_error(StatusCode::BAD_REQUEST, body, None, None);
         match err {
             KalshiError::Http {
                 status,
                 api_error,
                 raw_body,
                 request_id,
+                ..
             } => {
                 assert_eq!(status, StatusCode::BAD_REQUEST);
                 assert!(api_error.is_none());
@@ -632,7 +640,7 @@ mod tests {
     #[test]
     fn http_error_parses_wrapped_error_envelope() {
         let body = br#"{"error":{"code":"bad_request","message":"invalid","details":"ticker"}}"#;
-        let err = build_http_error(StatusCode::BAD_REQUEST, body, None);
+        let err = build_http_error(StatusCode::BAD_REQUEST, body, None, None);
         match err {
             KalshiError::Http { api_error, .. } => {
                 let api_error = api_error.expect("expected api error");
@@ -735,6 +743,69 @@ mod tests {
             .expect("request succeeds");
         assert!(response.exchange_active);
         assert_eq!(hits.load(Ordering::Relaxed), 2);
+        server.await.expect("server").expect("server ok");
+    }
+
+    #[test]
+    fn http_error_reads_msg_only_body_and_standing_limit_codes() {
+        let err = build_http_error(
+            StatusCode::BAD_REQUEST,
+            br#"{"msg":"bad limit"}"#,
+            None,
+            None,
+        );
+        match err {
+            KalshiError::Http { api_error, .. } => {
+                let api_error = api_error.expect("expected api error");
+                assert_eq!(api_error.code, None);
+                assert_eq!(api_error.message.as_deref(), Some("bad limit"));
+            }
+            other => panic!("unexpected error: {:?}", other),
+        }
+        assert!(is_standing_limit_429(
+            br#"{"error":{"code":"open_rfq_limit_exceeded","message":"x"}}"#
+        ));
+        assert!(is_standing_limit_429(
+            br#"{"code":"weather_point_market_limit_exceeded"}"#
+        ));
+        assert!(!is_standing_limit_429(
+            br#"{"error":{"code":"too_many_requests"}}"#
+        ));
+        assert!(!is_standing_limit_429(br#"{"code":"rate_limit_exceeded"}"#));
+        assert!(!is_standing_limit_429(b"not json"));
+    }
+
+    #[tokio::test]
+    async fn standing_limit_429_is_not_retried() {
+        let (rest_origin, hits, server) = spawn_http_sequence_server(vec![TestHttpResponse::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            r#"{"error":{"code":"open_rfq_limit_exceeded","message":"100 open RFQs"}}"#,
+        )])
+        .await;
+
+        let client = KalshiRestClient::builder(test_env(rest_origin))
+            .with_retry_config(RetryConfig {
+                max_retries: 2,
+                base_delay: Duration::from_millis(1),
+                max_delay: Duration::from_millis(1),
+                jitter: 0.0,
+                retry_non_idempotent: true,
+            })
+            .build()
+            .expect("build client");
+
+        let path = KalshiRestClient::full_path("/test-post");
+        let result = client
+            .send::<(), _, serde_json::Value>(
+                Method::POST,
+                &path,
+                Option::<&()>::None,
+                Some(&json!({"x": 1})),
+                false,
+            )
+            .await;
+        assert!(matches!(result, Err(KalshiError::Http { .. })));
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
         server.await.expect("server").expect("server ok");
     }
 

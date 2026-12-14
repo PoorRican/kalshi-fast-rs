@@ -106,6 +106,9 @@ pub struct WsRfqBatchCreated {
     pub created_ts: String,
     pub legs: Vec<WsRfqBatchLeg>,
     pub rfqs: Vec<WsRfqBatchChild>,
+    /// Shared by every child combo of the batch.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
 }
 
 /// Borrowed version of [`WsRfqBatchCreated`].
@@ -121,6 +124,9 @@ pub struct WsRfqBatchCreatedRef<'a> {
     pub legs: Vec<WsRfqBatchLegRef<'a>>,
     #[serde(borrow)]
     pub rfqs: Vec<WsRfqBatchChildRef<'a>>,
+    /// Shared by every child combo of the batch.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
 }
 
 impl<'a> WsRfqBatchCreatedRef<'a> {
@@ -139,6 +145,7 @@ impl<'a> WsRfqBatchCreatedRef<'a> {
                 .into_iter()
                 .map(WsRfqBatchChildRef::into_owned)
                 .collect(),
+            allowed_leg_misses: self.allowed_leg_misses,
         }
     }
 }

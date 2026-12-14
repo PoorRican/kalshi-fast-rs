@@ -15,6 +15,9 @@ pub enum KalshiError {
         api_error: Option<ErrorResponse>,
         raw_body: String,
         request_id: Option<String>,
+        /// Server-requested delay from `Retry-After` or `X-Retry-After`
+        /// (for example on `409 quote_timed_out`), when present.
+        retry_after: Option<std::time::Duration>,
     },
 
     #[error(transparent)]

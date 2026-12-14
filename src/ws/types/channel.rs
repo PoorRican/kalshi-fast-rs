@@ -9,6 +9,9 @@ pub enum WsChannelV2 {
     Trade,
     MarketLifecycleV2,
     MultivariateMarketLifecycle,
+    /// Lifecycle of on-request cover markets (`KXRFQ*` tickers), which
+    /// `market_lifecycle_v2` leaves out.
+    CoverMarketLifecycle,
     OrderbookDelta,
     Fill,
     MarketPositions,
@@ -20,6 +23,9 @@ pub enum WsChannelV2 {
     #[serde(rename = "cfbenchmarks_value_5hz")]
     CfbenchmarksValue5hz,
     PythValue,
+    /// Live eSoccer/eFootball and eBasketball scores. A new subscription is
+    /// empty until `subscribe_matches` is sent.
+    EbattleScores,
 }
 impl WsChannelV2 {
     pub fn as_str(self) -> &'static str {
@@ -37,6 +43,8 @@ impl WsChannelV2 {
             Self::CfbenchmarksValue => "cfbenchmarks_value",
             Self::CfbenchmarksValue5hz => "cfbenchmarks_value_5hz",
             Self::PythValue => "pyth_value",
+            Self::CoverMarketLifecycle => "cover_market_lifecycle",
+            Self::EbattleScores => "ebattle_scores",
         }
     }
 
@@ -52,6 +60,7 @@ impl WsChannelV2 {
                 | Self::CfbenchmarksValue
                 | Self::CfbenchmarksValue5hz
                 | Self::PythValue
+                | Self::EbattleScores
         )
     }
 }

@@ -30,6 +30,10 @@ pub struct WsRfqCreated {
     pub mve_selected_legs: Option<Vec<WsMveSelectedLeg>>,
     #[serde(default)]
     pub rfq_batch_id: Option<String>,
+    /// Combo RFQs: selected legs that may lose while the combo still pays
+    /// Yes. Absent on a combo means the rule is unknown, not standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -196,6 +200,10 @@ pub struct WsRfqCreatedRef<'a> {
         deserialize_with = "super::deserialize_borrowed_option"
     )]
     pub rfq_batch_id: Option<Cow<'a, str>>,
+    /// Combo RFQs: selected legs that may lose while the combo still pays
+    /// Yes. Absent on a combo means the rule is unknown, not standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
 }
 
 impl<'a> WsRfqCreatedRef<'a> {
@@ -215,6 +223,7 @@ impl<'a> WsRfqCreatedRef<'a> {
                     .collect()
             }),
             rfq_batch_id: self.rfq_batch_id.map(Cow::into_owned),
+            allowed_leg_misses: self.allowed_leg_misses,
         }
     }
 }

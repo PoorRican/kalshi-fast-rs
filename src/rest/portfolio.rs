@@ -33,7 +33,13 @@ pub struct IndexedBalance {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetBalanceResponse {
     pub balance: i64,
-    pub portfolio_value: i64,
+    /// Whole cents, rounded down. Still listed as required by the spec.
+    #[deprecated(note = "use portfolio_value_dollars")]
+    #[serde(default)]
+    pub portfolio_value: Option<i64>,
+    /// On every response since 2026-12-03, but not required by the schema.
+    #[serde(default)]
+    pub portfolio_value_dollars: Option<FixedPointDollars>,
     pub updated_ts: i64,
     pub balance_dollars: FixedPointDollars,
     /// Omitted for subaccount-restricted API keys.
@@ -76,8 +82,19 @@ pub struct GetPositionsParams {
     pub subaccount: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settlement_status: Option<SettlementStatusFilter>,
+    /// Omit for the default ordering. Keep unchanged while paginating.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort_by: Option<PositionsSortBy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exchange_index: Option<i32>,
+}
+
+/// Ordering of event groups for `GET /portfolio/positions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PositionsSortBy {
+    /// Ascending event ticker.
+    EventTicker,
 }
 
 impl GetPositionsParams {
@@ -103,6 +120,10 @@ pub struct MarketPosition {
     pub realized_pnl_dollars: FixedPointDollars,
     pub fees_paid_dollars: FixedPointDollars,
     pub last_updated_ts: String,
+    /// Whether netting applies to the position's event. Fixed at the
+    /// subaccount's first order in the event, so it can differ from the
+    /// subaccount's current netting setting.
+    pub netting_enabled: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -156,11 +177,23 @@ pub struct Settlement {
     pub yes_total_cost_dollars: FixedPointDollars,
     pub no_count_fp: FixedPointCount,
     pub no_total_cost_dollars: FixedPointDollars,
-    pub revenue: i64,
+    /// Whole cents, rounded down. Still listed as required by the spec.
+    #[deprecated(note = "use revenue_dollars")]
+    #[serde(default)]
+    pub revenue: Option<i64>,
+    /// Exact total payout. On every settlement, but not required by the schema.
+    #[serde(default)]
+    pub revenue_dollars: Option<FixedPointDollars>,
     pub settled_time: String,
     pub fee_cost: FixedPointDollars,
+    /// Whole cents, rounded down.
+    #[deprecated(note = "use value_dollars")]
     #[serde(default)]
     pub value: Option<i64>,
+    /// Exact payout of one Yes contract. Omitted, like `value`, when the
+    /// market has no recorded settlement value; absent is not `"0.0000"`.
+    #[serde(default)]
+    pub value_dollars: Option<FixedPointDollars>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -197,9 +230,11 @@ pub struct Fill {
     pub ticker: String,
     pub market_ticker: String,
     /// Deprecated; use `outcome_side`.
+    #[deprecated(note = "use outcome_side")]
     #[serde(default)]
     pub side: Option<YesNo>,
     /// Deprecated; use `book_side`.
+    #[deprecated(note = "use book_side")]
     #[serde(default)]
     pub action: Option<BuySell>,
     pub outcome_side: YesNo,
@@ -263,7 +298,13 @@ pub struct GetFillsResponse {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetPortfolioRestingOrderTotalValueResponse {
-    pub total_resting_order_value: i64,
+    /// Whole cents, rounded down. Still listed as required by the spec.
+    #[deprecated(note = "use total_resting_order_value_dollars")]
+    #[serde(default)]
+    pub total_resting_order_value: Option<i64>,
+    /// On every response since 2026-12-03, but not required by the schema.
+    #[serde(default)]
+    pub total_resting_order_value_dollars: Option<FixedPointDollars>,
     pub resting_order_value_breakdown: Vec<IndexedBalance>,
 }
 /// Exchange instance between which funds may be transferred.
@@ -310,6 +351,9 @@ pub struct IntraExchangeInstanceTransferResponse {
 pub enum IntraExchangeInstanceTransferStatus {
     Pending,
     Complete,
+    /// Refused after it was requested: the amount returns to the source
+    /// balance and never reaches the destination.
+    Failed,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -420,6 +464,9 @@ pub enum PaymentType {
     Crypto,
     Debit,
     Apm,
+    BankTransfer,
+    /// Deposits only.
+    CashVoucher,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -918,6 +965,7 @@ mod tests {
         assert!(serde_json::from_value::<PaymentStatus>(json!("unknown")).is_err());
     }
     #[test]
+    #[allow(deprecated)]
     fn settlement_value_is_nullable_but_result_and_lists_are_not() {
         let settlement: Settlement = serde_json::from_value(json!({
             "ticker": "T", "exchange_index": 1, "event_ticker": "E",
@@ -930,6 +978,9 @@ mod tests {
         .unwrap();
         assert_eq!(settlement.market_result, SettlementResult::Scalar);
         assert_eq!(settlement.value, None);
+        assert_eq!(settlement.value_dollars, None);
+        assert_eq!(settlement.revenue, Some(31));
+        assert_eq!(settlement.revenue_dollars, None);
         assert!(
             serde_json::from_value::<GetFillsResponse>(json!({
                 "fills": null, "cursor": ""
@@ -960,8 +1011,86 @@ mod tests {
             transfer.status,
             IntraExchangeInstanceTransferStatus::Complete
         );
+        let mut failed = value.clone();
+        failed["status"] = json!("failed");
+        assert_eq!(
+            serde_json::from_value::<IntraExchangeInstanceTransfer>(failed)
+                .unwrap()
+                .status,
+            IntraExchangeInstanceTransferStatus::Failed
+        );
         let mut bad = value;
-        bad["status"] = json!("failed");
+        bad["status"] = json!("reversed");
         assert!(serde_json::from_value::<IntraExchangeInstanceTransfer>(bad).is_err());
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn dollar_fields_sit_beside_deprecated_cent_fields() {
+        let settlement: Settlement = serde_json::from_value(json!({
+            "ticker": "T", "exchange_index": 0, "event_ticker": "E",
+            "market_result": "scalar", "yes_count_fp": "1.00",
+            "yes_total_cost_dollars": "0.0050", "no_count_fp": "0.00",
+            "no_total_cost_dollars": "0.0000", "revenue": 0,
+            "revenue_dollars": "0.0081", "settled_time": "2026-12-03T00:00:00Z",
+            "fee_cost": "0.0000", "value": 0, "value_dollars": "0.0081"
+        }))
+        .unwrap();
+        assert_eq!(settlement.value, Some(0));
+        assert_eq!(settlement.value_dollars.as_deref(), Some("0.0081"));
+        assert_eq!(settlement.revenue_dollars.as_deref(), Some("0.0081"));
+
+        // Deprecated cent fields may disappear without breaking decoding.
+        let balance: GetBalanceResponse = serde_json::from_value(json!({
+            "balance": 1, "balance_dollars": "0.0100",
+            "portfolio_value_dollars": "0.0150", "updated_ts": 1
+        }))
+        .unwrap();
+        assert_eq!(balance.portfolio_value, None);
+        assert_eq!(balance.portfolio_value_dollars.as_deref(), Some("0.0150"));
+
+        let resting: GetPortfolioRestingOrderTotalValueResponse = serde_json::from_value(json!({
+            "total_resting_order_value": 12,
+            "total_resting_order_value_dollars": "0.1234",
+            "resting_order_value_breakdown": []
+        }))
+        .unwrap();
+        assert_eq!(resting.total_resting_order_value, Some(12));
+        assert_eq!(
+            resting.total_resting_order_value_dollars.as_deref(),
+            Some("0.1234")
+        );
+    }
+
+    #[test]
+    fn positions_sort_netting_and_new_payment_types() {
+        let params = GetPositionsParams {
+            sort_by: Some(PositionsSortBy::EventTicker),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            json!({"sort_by": "event_ticker"})
+        );
+        let value = json!({
+            "ticker": "T", "exchange_index": 0, "total_traded_dollars": "1.00",
+            "position_fp": "-2.00", "market_exposure_dollars": "0.50",
+            "realized_pnl_dollars": "0.00", "fees_paid_dollars": "0.01",
+            "last_updated_ts": "2026-11-05T00:00:00Z", "netting_enabled": true
+        });
+        let position: MarketPosition = serde_json::from_value(value.clone()).unwrap();
+        assert!(position.netting_enabled);
+        let mut missing = value;
+        missing.as_object_mut().unwrap().remove("netting_enabled");
+        assert!(serde_json::from_value::<MarketPosition>(missing).is_err());
+        for (wire, expected) in [
+            ("bank_transfer", PaymentType::BankTransfer),
+            ("cash_voucher", PaymentType::CashVoucher),
+        ] {
+            assert_eq!(
+                serde_json::from_value::<PaymentType>(json!(wire)).unwrap(),
+                expected
+            );
+        }
     }
 }

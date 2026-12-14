@@ -16,10 +16,15 @@ AsyncAPI `info.version`; the snapshot date matters.
   Deprecated unnested quote-detail aliases are deliberately replaced by the
   canonical RFQ-scoped operations; retired order mutations, announcements and
   multivariate lookups are removed rather than shimmed.
-- The November 2 snapshot includes November 5 and TBD changelog entries.
-  Published parsing/subscription support is not evidence of their live rollout.
-  [Settlement floors](https://docs.kalshi.com/getting_started/settlement_bounds.md)
-  are explicitly not live yet; their metadata does not authorize floor trading.
+- The December 14 snapshot includes entries headed December 15 and 17 and
+  TBD entries. Published parsing/subscription support is not evidence of their
+  live rollout. [Settlement floors](https://docs.kalshi.com/getting_started/settlement_bounds.md)
+  and on-request concert markets are explicitly not live yet.
+- The binary SBE subprotocols (`kalshi.predictions.sbe.v1`,
+  `kalshi.margin.sbe.v1`) are not offered; the client speaks the default JSON.
+- On-request weather and concert market endpoints are implemented. Flight
+  disruption markets, RFQ batch REST operations and event-contract exit
+  triggers are `x-excluded` and therefore not exposed.
 
 ## Intentional parsing distinctions
 
@@ -56,13 +61,38 @@ AsyncAPI `info.version`; the snapshot date matters.
   identity stays a string. `GET /account/endpoint_costs` is public as specified;
   its costs are tokens, not requests per second.
 
-- Deprecated-but-present fields (`no_sub_title`, Perps `exchange_index`, and
-  legacy WebSocket direction and timestamp fields) are `Option` plus
-  `#[deprecated]`, even where the spec lists them as required, so their eventual
-  removal is not a second break. Perps ignores `exchange_index`; order groups can
-  hold orders on any Perps market.
-- Fill/order-only `warp-ws` hosts are documented in prose, not the AsyncAPI;
-  `KalshiEnvironment::warp_ws_url()` is a convenience, not a spec-derived value.
+- Deprecated-but-present response fields are `Option` plus `#[deprecated]`,
+  even where the spec lists them as required, so their eventual removal is not
+  a second break: `no_sub_title`, Market `title`/`subtitle`, Perps
+  `exchange_index`, legacy REST and WebSocket direction and timestamp fields,
+  the whole-cent `portfolio_value`, `total_resting_order_value`, settlement
+  `revenue`/`value`, and the collection flags `is_ordered`,
+  `is_single_market_per_event`, `is_all_yes`. Deprecated lists
+  (`associated_event_tickers`, top-level `GetEventResponse::markets`) stay
+  `Vec` and decode as empty when absent. Perps ignores `exchange_index`.
+- The whole-cent fields round down; a sub-cent scalar payout reads `0` there.
+  Their `_dollars` replacements are on every response but not `required` in
+  the schema, so they are `Option` too. A settlement with neither `value` nor
+  `value_dollars` has no recorded value; that is not a `"0.0000"` payout.
+- Deprecated request fields (`CreateRFQRequest::target_cost_centi_cents`) are
+  documented but not `#[deprecated]`: struct literals must still name them.
+- Fields the schema marks required but the changelog never announced are
+  `Option` because their rollout date is unknown: Perps `underlying_ticker` on
+  markets and `is_block_trade` on REST and WebSocket trades.
+- `allowed_leg_misses` absent on a combo market, RFQ or collection means the
+  rule is unknown, not `0`. Quotes on combos with a positive value must echo it.
+- Amend `price` is optional on both exchanges; omit it to keep the resting
+  price. An explicit `"0.0000"` is a rejected price change, not "keep".
+- `user-ws` hosts (and the deprecated `warp-ws` hosts they replace) are
+  documented in prose, not the AsyncAPI; `KalshiEnvironment::user_ws_url()` is
+  a convenience, not a spec-derived value.
+- A `429` whose code ends in `_limit_exceeded` (open RFQs, on-request market
+  creation) is a standing limit, not request-rate limiting, and is never
+  retried. `KalshiError::Http::retry_after` carries `Retry-After` or
+  `X-Retry-After` (for example on `409 quote_timed_out`). The
+  `X-RateLimit-*` response headers are not surfaced.
+- Error bodies arrive as `{"error": {...}}`, a top-level error object, or a
+  top-level `msg` alone; all three populate `api_error` (`msg` as `message`).
 
 ## Subscription semantics
 
@@ -78,6 +108,14 @@ AsyncAPI `info.version`; the snapshot date matters.
   [orderbook updates](https://docs.kalshi.com/websockets/orderbook-updates.md)
   for same-SID repeated subscriptions and recovery rules.
 
+- `ebattle_scores` subscriptions start empty and take `subscribe_matches`
+  updates. The match selection is not replayed after a reconnect; resend it.
+  `msg.data` stays a JSON-encoded string. `cover_market_lifecycle` carries
+  the `KXRFQ*` markets that `market_lifecycle_v2` leaves out and reuses its
+  payload type; `created` frames have no `additional_metadata`.
+- The Perps `exchange_status` channel has no snapshot: read
+  `GET /margin/exchange/status` after subscribing and after every reconnect.
+
 ## Verification boundaries
 
 Deterministic behavior checks cover parsing, command validation, subscription
@@ -87,13 +125,9 @@ and authenticated subscriptions exercise the exchange independently; offline
 tests and schema alignment do not prove production deployment or write-path
 qualification. Never use `--all-features` as an offline test command.
 
-The November 2 refresh directly exercised public demo REST market, event,
-series, multi-orderbook, trade, event-fee-change and historical-cutoff reads.
-It also replayed 45 published event-contract and 3 published margin server
-examples, plus 12 captured control/orderbook frames. Published-example replay
-is not live-feed qualification.
-
-Authenticated demo REST and WebSocket probes could not run because this
-checkout lacked `.env.test` and `test_key.pem`, with no authentication
-variables set. No order, quote, funding or administrative mutation was
-exercised; authenticated and perps runtime qualification remains separate.
+The December 14 refresh was schema-only: this environment's network policy
+blocks the Kalshi API hosts, so no demo or production read ran. Every server
+example published in the Predictions (49) and Perps (4) AsyncAPI documents is
+replayed by `tests/ws_published_examples.rs` through the owned and borrowed
+parsers. Published-example replay is not live-feed qualification, and no
+order, quote, funding or administrative mutation was exercised.
