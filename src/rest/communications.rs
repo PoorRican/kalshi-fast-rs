@@ -91,6 +91,9 @@ pub struct RFQ {
     pub mve_collection_ticker: Option<String>,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub mve_selected_legs: Vec<MveSelectedLeg>,
+    /// Present on combo RFQs; an absent value is unknown, not a standard combo.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub rest_remainder: Option<bool>,
     #[serde(default)]
@@ -161,6 +164,10 @@ pub struct CreateQuoteRequest {
     pub post_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subaccount: Option<u32>,
+    /// The RFQ's `allowed_leg_misses` as priced. Required when that value is
+    /// above zero; otherwise omit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_leg_misses: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -325,7 +332,63 @@ pub struct AcceptBlockTradeProposalRequest {
     pub subaccount: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct QuoteCounts {
+    pub accepted_count: u64,
+    /// Confirmed quotes, apart from any in `penalized_count`.
+    pub confirmed_count: u64,
+    /// Quotes cancelled in a way that counts toward the quote timeout.
+    pub penalized_count: u64,
+}
+
+/// Counts over the caller's latest 10,000 accepted quotes.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetQuoteStatsResponse {
+    pub single: QuoteCounts,
+    /// An accepted batch quote counts once.
+    pub batch: QuoteCounts,
+    /// Omitted if the caller has had no quote burst.
+    #[serde(default)]
+    pub last_burst_started_ts: Option<String>,
+}
+
 impl KalshiRestClient {
+    /// Rejects a pending proposal as a counterparty; the proposer cancels instead.
+    ///
+    /// **Requires auth.**
+    pub async fn reject_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}/reject"
+        ));
+        self.send(
+            Method::POST,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Accepted, confirmed and penalized quote counts. Limited to one request
+    /// per second in its own bucket.
+    ///
+    /// **Requires auth.**
+    pub async fn get_quote_stats(&self) -> Result<GetQuoteStatsResponse, KalshiError> {
+        let path = Self::full_path("/communications/quotes/stats");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
     pub async fn get_communications_id(&self) -> Result<GetCommunicationsIdResponse, KalshiError> {
         let path = Self::full_path("/communications/id");
         self.send(
@@ -647,8 +710,19 @@ mod tests {
             rest_remainder: true,
             post_only: Some(true),
             subaccount: None,
+            allowed_leg_misses: None,
         };
-        assert_eq!(serde_json::to_value(quote).unwrap()["post_only"], true);
+        let quote_value = serde_json::to_value(&quote).unwrap();
+        assert_eq!(quote_value["post_only"], true);
+        assert!(quote_value.get("allowed_leg_misses").is_none());
+        let leg_miss_quote = CreateQuoteRequest {
+            allowed_leg_misses: Some(1),
+            ..quote
+        };
+        assert_eq!(
+            serde_json::to_value(leg_miss_quote).unwrap()["allowed_leg_misses"],
+            1
+        );
     }
 
     #[test]
@@ -683,5 +757,34 @@ mod tests {
         assert_eq!(proposal.buyer_subtrader_id, None);
         assert_eq!(proposal.centicount, 125);
         assert!(proposal.seller_accepted);
+    }
+
+    #[test]
+    fn quote_stats_require_both_count_groups_and_tolerate_no_burst() {
+        let counts =
+            json!({"accepted_count": 10000, "confirmed_count": 9990, "penalized_count": 3});
+        let stats: GetQuoteStatsResponse =
+            serde_json::from_value(json!({"single": counts, "batch": counts})).unwrap();
+        assert_eq!(stats.single.penalized_count, 3);
+        assert_eq!(stats.last_burst_started_ts, None);
+        assert!(
+            serde_json::from_value::<GetQuoteStatsResponse>(json!({"single": counts})).is_err()
+        );
+    }
+
+    #[test]
+    fn rfq_allowed_leg_misses_is_absent_unless_published() {
+        let mut value = json!({
+            "id": "rfq", "creator_id": "c", "market_ticker": "KXMVE-1",
+            "contracts_fp": "1.00", "status": "open",
+            "created_ts": "2026-12-04T00:00:00Z"
+        });
+        let rfq: RFQ = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(rfq.allowed_leg_misses, None);
+        value["mve_collection_ticker"] = json!("KXMVE");
+        value["allowed_leg_misses"] = json!(1);
+        let rfq: RFQ = serde_json::from_value(value).unwrap();
+        assert_eq!(rfq.allowed_leg_misses, Some(1));
+        assert!(rfq.extra.is_empty());
     }
 }

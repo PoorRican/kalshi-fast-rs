@@ -16,8 +16,12 @@ AsyncAPI `info.version`; the snapshot date matters.
   Deprecated unnested quote-detail aliases are deliberately replaced by the
   canonical RFQ-scoped operations; retired order mutations, announcements and
   multivariate lookups are removed rather than shimmed.
-- The November 2 snapshot includes November 5 and TBD changelog entries.
-  Published parsing/subscription support is not evidence of their live rollout.
+- The December 15 snapshot includes December 17 and TBD changelog entries.
+  Published parsing/subscription support is not evidence of their live rollout;
+  Kalshi documents concert cancellation markets as not live yet.
+- Hidden `x-excluded` operations at this snapshot are RFQ batches, flight
+  disruption markets and event-contract exit triggers; none is exposed.
+  `MarketIndex*` schemas are published without any operation and are not modeled.
   [Settlement floors](https://docs.kalshi.com/getting_started/settlement_bounds.md)
   are explicitly not live yet; their metadata does not authorize floor trading.
 
@@ -56,13 +60,40 @@ AsyncAPI `info.version`; the snapshot date matters.
   identity stays a string. `GET /account/endpoint_costs` is public as specified;
   its costs are tokens, not requests per second.
 
-- Deprecated-but-present fields (`no_sub_title`, Perps `exchange_index`, and
-  legacy WebSocket direction and timestamp fields) are `Option` plus
-  `#[deprecated]`, even where the spec lists them as required, so their eventual
-  removal is not a second break. Perps ignores `exchange_index`; order groups can
-  hold orders on any Perps market.
-- Fill/order-only `warp-ws` hosts are documented in prose, not the AsyncAPI;
-  `KalshiEnvironment::warp_ws_url()` is a convenience, not a spec-derived value.
+- Deprecated-but-present fields are `Option` plus `#[deprecated]`, even where
+  the spec lists them as required, so their eventual removal is not a second
+  break: `no_sub_title`, Perps `exchange_index`, legacy WebSocket direction and
+  timestamp fields, the whole-cent `portfolio_value`, settlement `revenue`/`value`
+  and `total_resting_order_value`, the collection flags `associated_event_tickers`,
+  `is_ordered`, `is_single_market_per_event` and `is_all_yes`, and the top-level
+  `markets` of Get Event. Perps ignores `exchange_index`.
+- The dollar-string replacements (`portfolio_value_dollars`, `revenue_dollars`,
+  `total_resting_order_value_dollars`) are always returned but deliberately not
+  `required` upstream, so they are `Option`. `value_dollars` and `value` are
+  omitted when no settlement value is recorded; absence is not a zero payout.
+- `allowed_leg_misses` is present only on combos. An absent value on a combo
+  means the rule is unknown, not that the combo is standard; quotes on combos
+  with a positive value must state it.
+- Amend `price` is optional (omit to keep the resting price). An explicit
+  `"0.0000"` is a price change and is rejected; the client does not rewrite it.
+- `MarketPosition.netting_enabled` and Perps `MarginTrade.is_block_trade`,
+  `underlying_ticker`, `reporting_contract_size` and `minimum_quantity` are
+  required upstream and non-optional here; a server that omits them fails decode.
+- Perps `subaccount_type` gained `managed_isolated` (replacing `isolated` for a
+  market's isolated subaccount) and `swaps`; the REST and WebSocket enums keep an
+  `Unknown` catch-all. `settled_funds` is omitted for subaccount-restricted keys.
+- The per-user `user-ws` hosts and the deprecated `warp-ws` hosts are documented
+  in prose and the changelog, not the AsyncAPI; `KalshiEnvironment::user_ws_url()`
+  is a convenience, not a spec-derived value.
+- The changelog announces a December 17 error-model change (fields under
+  `error`, plus top-level and `msg`-only 400 bodies). The YAML still declares the
+  flat shape. `KalshiError::Http` already reads both the wrapped and flat object
+  and keeps `raw_body`; a `msg`-only body leaves `api_error` empty.
+- `X-RateLimit-*` response headers are not surfaced, and 429s no longer carry
+  `Retry-After`; retries fall back to the configured backoff.
+- `ebattle_scores` match filters are set only through `update_subscription`, so
+  they are not replayed on reconnect; re-send `subscribe_matches` afterwards.
+  Its `data` payload is an unparsed JSON string because the schema is prose-only.
 
 ## Subscription semantics
 
@@ -87,13 +118,9 @@ and authenticated subscriptions exercise the exchange independently; offline
 tests and schema alignment do not prove production deployment or write-path
 qualification. Never use `--all-features` as an offline test command.
 
-The November 2 refresh directly exercised public demo REST market, event,
-series, multi-orderbook, trade, event-fee-change and historical-cutoff reads.
-It also replayed 45 published event-contract and 3 published margin server
-examples, plus 12 captured control/orderbook frames. Published-example replay
-is not live-feed qualification.
-
-Authenticated demo REST and WebSocket probes could not run because this
-checkout lacked `.env.test` and `test_key.pem`, with no authentication
-variables set. No order, quote, funding or administrative mutation was
-exercised; authenticated and perps runtime qualification remains separate.
+The December 15 refresh was verified offline only: schema-derived unit tests,
+published AsyncAPI examples for the new lifecycle, cover, RFQ and exchange-status
+frames, and a compile of the network-gated targets. eBattle frames were built
+from the payload schema because no example is published. No live REST or
+WebSocket probe ran in this refresh, so the new endpoints and messages are not
+runtime-qualified.

@@ -1,8 +1,14 @@
+use crate::rest::Milestone;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 
-/// Market lifecycle message (type: "market_lifecycle_v2")
+/// Market lifecycle message (type: "market_lifecycle_v2").
+///
+/// Also the payload of `multivariate_market_lifecycle` and
+/// `cover_market_lifecycle`, which carry a subset of these keys. A cover
+/// market (`KXRFQ…`) `created` message has no `additional_metadata`; read the
+/// title, rules and strike from `GET /markets/{ticker}`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WsMarketLifecycleV2 {
     pub market_ticker: String,
@@ -367,6 +373,73 @@ impl<'a> WsEventFeeUpdateRef<'a> {
             event_ticker: self.event_ticker.into_owned(),
             fee_type_override: self.fee_type_override.map(Cow::into_owned),
             fee_multiplier_override: self.fee_multiplier_override,
+        }
+    }
+}
+
+/// Event finalized message (type: "event_finalized").
+///
+/// Delivered on the `market_lifecycle_v2` channel only, once every market in
+/// the event has settled (after the `settled` message of the last market).
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalized {
+    pub event_ticker: String,
+    /// Unix seconds at which the event's last market settled.
+    pub finalized_ts: i64,
+}
+
+/// Event finalized message (type: "event_finalized").
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalizedRef<'a> {
+    #[serde(borrow)]
+    pub event_ticker: Cow<'a, str>,
+    /// Unix seconds at which the event's last market settled.
+    pub finalized_ts: i64,
+}
+
+impl<'a> WsEventFinalizedRef<'a> {
+    pub fn into_owned(self) -> WsEventFinalized {
+        WsEventFinalized {
+            event_ticker: self.event_ticker.into_owned(),
+            finalized_ts: self.finalized_ts,
+        }
+    }
+}
+
+/// Milestone updated message (type: "milestone_updated").
+///
+/// Delivered on the `market_lifecycle_v2` channel when a public field of an
+/// existing milestone other than `last_updated_ts` changes. Delivery is best
+/// effort; `last_updated_ts_us` orders revisions of one milestone.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdated {
+    pub milestone_id: String,
+    /// The milestone's `last_updated_ts` at this revision, in Unix microseconds.
+    pub last_updated_ts_us: i64,
+    /// The complete public milestone, as returned by `GET /milestones/{milestone_id}`.
+    pub milestone: Milestone,
+}
+
+/// Milestone updated message (type: "milestone_updated").
+///
+/// The milestone body is an open-ended object, so it is decoded into the owned
+/// REST [`Milestone`]; only the envelope identifier borrows.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdatedRef<'a> {
+    #[serde(borrow)]
+    pub milestone_id: Cow<'a, str>,
+    /// The milestone's `last_updated_ts` at this revision, in Unix microseconds.
+    pub last_updated_ts_us: i64,
+    /// The complete public milestone, as returned by `GET /milestones/{milestone_id}`.
+    pub milestone: Milestone,
+}
+
+impl<'a> WsMilestoneUpdatedRef<'a> {
+    pub fn into_owned(self) -> WsMilestoneUpdated {
+        WsMilestoneUpdated {
+            milestone_id: self.milestone_id.into_owned(),
+            last_updated_ts_us: self.last_updated_ts_us,
+            milestone: self.milestone,
         }
     }
 }

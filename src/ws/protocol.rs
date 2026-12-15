@@ -264,6 +264,11 @@ impl WsProtocol for EventContractProtocol {
             crate::ws::types::WsUpdateAction::GetSnapshot
                 | crate::ws::types::WsUpdateAction::Indexlist
                 | crate::ws::types::WsUpdateAction::UnderlyingList
+                // `subscribe` takes no match filter, so there is no replay
+                // intent to record for the eBattle match actions.
+                | crate::ws::types::WsUpdateAction::SubscribeMatches
+                | crate::ws::types::WsUpdateAction::UnsubscribeMatches
+                | crate::ws::types::WsUpdateAction::Matchlist
         )
     }
 

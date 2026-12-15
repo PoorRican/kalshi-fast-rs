@@ -104,6 +104,11 @@ pub struct WsRfqBatchCreated {
     pub id: String,
     pub creator_id: String,
     pub created_ts: String,
+    /// The number of selected legs that may lose while each child combo still
+    /// pays Yes, shared by every child (`0` is a standard combo). Absent when
+    /// the rule could not be read: `None` does **not** mean standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     pub legs: Vec<WsRfqBatchLeg>,
     pub rfqs: Vec<WsRfqBatchChild>,
 }
@@ -117,6 +122,10 @@ pub struct WsRfqBatchCreatedRef<'a> {
     pub creator_id: Cow<'a, str>,
     #[serde(borrow)]
     pub created_ts: Cow<'a, str>,
+    /// See [`WsRfqBatchCreated::allowed_leg_misses`]; `None` does not mean
+    /// standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(borrow)]
     pub legs: Vec<WsRfqBatchLegRef<'a>>,
     #[serde(borrow)]
@@ -129,6 +138,7 @@ impl<'a> WsRfqBatchCreatedRef<'a> {
             id: self.id.into_owned(),
             creator_id: self.creator_id.into_owned(),
             created_ts: self.created_ts.into_owned(),
+            allowed_leg_misses: self.allowed_leg_misses,
             legs: self
                 .legs
                 .into_iter()

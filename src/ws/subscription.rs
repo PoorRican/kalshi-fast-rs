@@ -232,6 +232,7 @@ mod tests {
             send_initial_snapshot: Some(true),
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&update);
 
@@ -277,6 +278,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&update);
 
@@ -305,6 +307,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&update);
 
@@ -333,6 +336,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["ETHUSD_RR".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&add);
         let updated = tracker.active.get(&7).unwrap();
@@ -351,6 +355,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&remove);
         let updated = tracker.active.get(&7).unwrap();
@@ -380,6 +385,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.record_update_cmd(99, update);
 
@@ -418,6 +424,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.record_update_cmd(99, update);
         tracker.drop_pending_update(99);
@@ -483,6 +490,7 @@ mod tests {
                 send_initial_snapshot: None,
                 index_ids: None,
                 underlying_tickers: None,
+                match_ids: None,
             },
         );
         tracker.record_unsubscribe_cmd(88, vec![20]);
@@ -520,6 +528,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.record_update_cmd(99, update);
         assert_eq!(tracker.pending_updates.len(), 1);
@@ -554,6 +563,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         let mut indexlist = update.clone();
         indexlist.action = WsUpdateAction::Indexlist;
@@ -619,6 +629,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         }
     }
 
@@ -755,6 +766,59 @@ mod tests {
         );
         assert_eq!(replay[0].update_interval_ms, Some(100));
     }
+    #[test]
+    fn ebattle_match_updates_are_not_replay_intent() {
+        // `subscribe` takes no match filter, so a reconnect can only restore
+        // the (empty) channel subscription; match actions are never recorded.
+        let mut tracker = SubscriptionTracker::default();
+        let params = WsSubscriptionParamsV2 {
+            channels: vec![WsChannelV2::EbattleScores],
+            ..Default::default()
+        };
+        EventContractProtocol::validate_subscribe(&params).expect("ebattle subscribe valid");
+        tracker.record_subscribe_cmd(1, params.clone());
+        tracker.handle_control_action(ControlAction::Subscribed {
+            cmd_id: Some(1),
+            sid: 21,
+            channel: Some("ebattle_scores".into()),
+        });
+        for (id, action, match_ids) in [
+            (
+                2,
+                WsUpdateAction::SubscribeMatches,
+                Some(vec!["all".to_string()]),
+            ),
+            (
+                3,
+                WsUpdateAction::UnsubscribeMatches,
+                Some(vec!["m-1".to_string()]),
+            ),
+            (4, WsUpdateAction::Matchlist, None),
+        ] {
+            let update = WsUpdateSubscriptionParamsV2 {
+                action,
+                sid: Some(21),
+                sids: None,
+                market_ticker: None,
+                market_tickers: None,
+                market_id: None,
+                market_ids: None,
+                send_initial_snapshot: None,
+                index_ids: None,
+                underlying_tickers: None,
+                match_ids,
+            };
+            assert!(!EventContractProtocol::records_update(&update));
+            tracker.record_update_cmd(id, update.clone());
+            tracker.handle_control_action(ControlAction::Ok { cmd_id: id });
+            // Applying one directly must also leave the subscription untouched.
+            tracker.apply_update(&update);
+        }
+        assert!(tracker.pending_updates.is_empty());
+        assert_eq!(tracker.active.get(&21), Some(&params));
+        assert_eq!(tracker.prepare_resubscribe(), vec![params]);
+    }
+
     #[test]
     fn event_replay_projects_options_after_partial_and_complete_channel_acks() {
         use WsChannelV2 as C;
