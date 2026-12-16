@@ -291,12 +291,15 @@ pub struct CancelOrderV2Response {
 
 /// Amend Order (V2) body. Uses `BookSide` + single fixed-point price.
 ///
-/// Required: `ticker`, `side`, `price`, `count`.
+/// Required: `ticker`, `side`, `count`.
 #[derive(Debug, Clone, Serialize)]
 pub struct AmendOrderV2Request {
     pub ticker: String,
     pub side: BookSide,
-    pub price: FixedPointDollars,
+    /// Omit to keep the resting price (size-only or expiry-only amendment).
+    /// Event markets reject an explicit `"0.0000"`, which requests a price change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<FixedPointDollars>,
     pub count: FixedPointCount,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_order_id: Option<String>,
@@ -414,6 +417,32 @@ pub struct BatchCancelOrderV2OrderResponse {
 pub struct BatchCancelOrdersV2Response {
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub orders: Vec<BatchCancelOrderV2OrderResponse>,
+}
+
+/// A subaccount's fill weight for one market toward order group limits.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    pub subaccount_number: u32,
+    /// Added to the group's rolling 15-second total per contract filled in
+    /// this market (0 to 10,000). `0` exempts the market.
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+/// `1` restores the default and `0` exempts the market. Applies to fills
+/// after the update and is cleared when the market settles.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    pub multiplier: u32,
 }
 
 #[derive(Serialize)]
@@ -548,6 +577,35 @@ impl KalshiRestClient {
     ) -> Result<EmptyResponse, KalshiError> {
         let path = Self::full_path(&format!("/portfolio/order_groups/{order_group_id}/trigger"));
         let body = EmptyResponse::default();
+        self.send(Method::PUT, &path, Some(&params), Some(&body), true)
+            .await
+    }
+
+    /// List the market multipliers; omitting `subaccount` lists all subaccounts.
+    /// Prediction markets only.
+    pub async fn get_order_group_multipliers(
+        &self,
+        subaccount: Option<u32>,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Set a market's multiplier; `subaccount` defaults to the primary account.
+    pub async fn update_order_group_multiplier(
+        &self,
+        subaccount: Option<u32>,
+        body: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        if body.multiplier > 10_000 {
+            return Err(KalshiError::InvalidParams(
+                "PUT /portfolio/order_group_multipliers: multiplier must be 0..=10000".to_string(),
+            ));
+        }
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
         self.send(Method::PUT, &path, Some(&params), Some(&body), true)
             .await
     }
@@ -727,7 +785,7 @@ mod tests {
         let mut request = AmendOrderV2Request {
             ticker: "TEST-MARKET".into(),
             side: BookSide::Bid,
-            price: "0.5000".into(),
+            price: Some("0.5000".into()),
             count: "10.00".into(),
             client_order_id: None,
             updated_client_order_id: None,
@@ -736,6 +794,10 @@ mod tests {
         };
         let preserve = serde_json::to_value(&request).unwrap();
         assert!(preserve.get("expiration_time").is_none());
+        assert_eq!(preserve["price"], "0.5000");
+        request.price = None;
+        let keep_price = serde_json::to_value(&request).unwrap();
+        assert!(keep_price.get("price").is_none());
         request.expiration_time = Some(0);
         let clear = serde_json::to_value(&request).unwrap();
         assert_eq!(clear["expiration_time"], 0);
@@ -783,5 +845,26 @@ mod tests {
         assert_eq!(group.orders, ["order-1", "order-2"]);
         assert_eq!(group.contracts_limit_fp.as_deref(), Some("100.00"));
         assert_eq!(group.exchange_index, Some(2));
+    }
+
+    #[test]
+    fn order_group_multipliers_round_trip() {
+        let response: GetOrderGroupMultipliersResponse = serde_json::from_value(json!({
+            "order_group_multipliers": [{
+                "market_ticker": "M", "subaccount_number": 0, "multiplier": 0,
+                "exchange_index": 2, "last_updated_ts": "2026-12-17T00:00:00Z"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(response.order_group_multipliers[0].multiplier, 0);
+        assert_eq!(response.order_group_multipliers[0].exchange_index, 2);
+        let body = UpdateOrderGroupMultiplierRequest {
+            market_ticker: "M".into(),
+            multiplier: 10_000,
+        };
+        assert_eq!(
+            serde_json::to_value(body).unwrap(),
+            json!({"market_ticker": "M", "multiplier": 10000})
+        );
     }
 }

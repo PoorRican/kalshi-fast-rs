@@ -30,6 +30,12 @@ pub struct WsRfqCreated {
     pub mve_selected_legs: Option<Vec<WsMveSelectedLeg>>,
     #[serde(default)]
     pub rfq_batch_id: Option<String>,
+    /// For a combo RFQ: how many selected legs may lose while it still pays
+    /// Yes (`0` is standard). A quote on a value above `0` must state it.
+    /// Omitted for non-MVE RFQs and for a combo whose rule could not be read,
+    /// so `None` must not be read as standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -196,6 +202,8 @@ pub struct WsRfqCreatedRef<'a> {
         deserialize_with = "super::deserialize_borrowed_option"
     )]
     pub rfq_batch_id: Option<Cow<'a, str>>,
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
 }
 
 impl<'a> WsRfqCreatedRef<'a> {
@@ -215,6 +223,7 @@ impl<'a> WsRfqCreatedRef<'a> {
                     .collect()
             }),
             rfq_batch_id: self.rfq_batch_id.map(Cow::into_owned),
+            allowed_leg_misses: self.allowed_leg_misses,
         }
     }
 }

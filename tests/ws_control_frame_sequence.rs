@@ -447,3 +447,130 @@ fn escaped_control_filter_strings_remain_decodable() {
         other => panic!("expected filters, got {other:?}"),
     }
 }
+
+#[test]
+fn december_lifecycle_and_ebattle_events_dispatch_in_all_decode_paths() {
+    use kalshi_fast::{WsCommunications, WsDataMessageV2, WsMarketLifecycleEventType};
+
+    // Lifecycle payloads follow the published AsyncAPI examples; the spec
+    // publishes no eBattle example, so those follow its required fields.
+    let cases = [
+        (
+            "event_finalized",
+            r#"{"event_ticker":"KXBTCD-26MAY2018","finalized_ts":1669149841}"#,
+        ),
+        (
+            "milestone_updated",
+            r#"{"milestone_id":"39e357c5-c153-5faf-89a2-59d1bb1edd72","last_updated_ts_us":1796140552100001,"milestone":{"id":"39e357c5-c153-5faf-89a2-59d1bb1edd72","category":"Sports","type":"football_game","start_date":"2026-12-05T18:00:00Z","related_event_tickers":["KXNCAAFGAME-26DEC05TTUTAH"],"primary_event_tickers":["KXNCAAFGAME-26DEC05TTUTAH"],"title":"Texas Tech at Utah","notification_message":"Game starts soon","details":{"home_team_id":"721c6368"},"source_ids":{},"last_updated_ts":"2026-12-01T15:55:52.100001Z"}}"#,
+        ),
+        (
+            "cover_market_lifecycle",
+            r#"{"market_ticker":"KXRFQRAINHOURS-35242N101831W-26DEC0106Z-12H-G0","determination_ts":1796155200,"result":"no","settlement_value":"0.0000","event_type":"determined"}"#,
+        ),
+        (
+            "ebattle_scores",
+            r#"{"event_id":"e1","match_id":"m1","received_at":1796140552692,"data":"{\"game\":\"esoccer\",\"status\":\"live\",\"home_score\":1,\"live_data_delayed\":false}"}"#,
+        ),
+        ("ebattle_scores_matchlist", r#"{"match_ids":["m1","m2"]}"#),
+        (
+            "rfq_created",
+            r#"{"id":"rfq_123","creator_id":"c","market_ticker":"KXMVE-1","created_ts":"2026-12-04T10:00:00Z","mve_collection_ticker":"KXMVE","allowed_leg_misses":1}"#,
+        ),
+        (
+            "rfq_batch_created",
+            r#"{"id":"b","creator_id":"c","created_ts":"2026-12-04T10:00:00Z","allowed_leg_misses":0,"legs":[],"rfqs":[]}"#,
+        ),
+    ];
+
+    for (event, payload) in cases {
+        let frame = format!(
+            r#"{{"type":"{event}","sid":15,"seq":23,"sending_ts_ms":1234,"msg":{payload}}}"#
+        );
+        let owned = WsMessageV2::from_bytes(frame.as_bytes()).unwrap();
+        let borrowed = WsMessageRef::from_bytes(frame.as_bytes()).unwrap();
+        let owned_env: WsEnvelope = serde_json::from_str(&frame).unwrap();
+        let borrowed_env: WsEnvelopeRef<'_> = serde_json::from_str(&frame).unwrap();
+        let messages = [
+            owned,
+            borrowed.into_owned().unwrap(),
+            owned_env.into_message().unwrap(),
+            borrowed_env.into_message().unwrap().into_owned().unwrap(),
+        ];
+        for message in messages {
+            assert_eq!(message.subscription_id(), Some(15), "{event}");
+            assert_eq!(message.sequence(), Some(23), "{event}");
+            assert_eq!(message.sending_ts_ms(), Some(1234), "{event}");
+            let WsMessageV2::Data(data) = message else {
+                panic!("{event} must decode as a data message");
+            };
+            match (event, data) {
+                ("event_finalized", WsDataMessageV2::EventFinalized { msg, .. }) => {
+                    assert_eq!(msg.event_ticker, "KXBTCD-26MAY2018");
+                    assert_eq!(msg.finalized_ts, 1669149841);
+                }
+                ("milestone_updated", WsDataMessageV2::MilestoneUpdated { msg, .. }) => {
+                    assert_eq!(msg.last_updated_ts_us, 1796140552100001);
+                    let milestone = msg.parse_milestone().unwrap();
+                    assert_eq!(milestone.id.as_deref(), Some(msg.milestone_id.as_str()));
+                    assert_eq!(milestone.title.as_deref(), Some("Texas Tech at Utah"));
+                }
+                ("cover_market_lifecycle", WsDataMessageV2::CoverMarketLifecycle { msg, .. }) => {
+                    assert_eq!(msg.event_type, WsMarketLifecycleEventType::Determined);
+                    assert_eq!(msg.settlement_value.as_deref(), Some("0.0000"));
+                    assert!(msg.additional_metadata.is_none());
+                }
+                ("ebattle_scores", WsDataMessageV2::EbattleScores { msg, .. }) => {
+                    assert_eq!(msg.match_id, "m1");
+                    let data = msg.parse_data().unwrap();
+                    assert_eq!(data["home_score"], 1);
+                    assert_eq!(data["live_data_delayed"], false);
+                }
+                (
+                    "ebattle_scores_matchlist",
+                    WsDataMessageV2::EbattleScoresMatchlist { msg, .. },
+                ) => assert_eq!(msg.match_ids, ["m1", "m2"]),
+                (
+                    "rfq_created",
+                    WsDataMessageV2::Communications {
+                        msg: WsCommunications::RfqCreated(msg),
+                        ..
+                    },
+                ) => assert_eq!(msg.allowed_leg_misses, Some(1)),
+                (
+                    "rfq_batch_created",
+                    WsDataMessageV2::Communications {
+                        msg: WsCommunications::RfqBatchCreated(msg),
+                        ..
+                    },
+                ) => assert_eq!(msg.allowed_leg_misses, Some(0)),
+                (event, other) => panic!("{event} decoded as {other:?}"),
+            }
+        }
+    }
+
+    // A combo whose rule could not be read omits the field: not "standard".
+    let unknown_rule = br#"{"type":"rfq_created","sid":1,"msg":{"id":"r","creator_id":"c","market_ticker":"KXMVE-1","created_ts":"t","mve_collection_ticker":"KXMVE"}}"#;
+    match WsMessageV2::from_bytes(unknown_rule).unwrap() {
+        WsMessageV2::Data(WsDataMessageV2::Communications {
+            msg: WsCommunications::RfqCreated(msg),
+            ..
+        }) => assert_eq!(msg.allowed_leg_misses, None),
+        other => panic!("expected RFQ, got {other:?}"),
+    }
+
+    // The eBattle `ok` reply carries the current match filter.
+    let ok = br#"{"type":"ok","id":2,"sid":1,"seq":3,"msg":{"match_ids":["all"]}}"#;
+    match WsMessageRef::from_bytes(ok).unwrap().into_owned().unwrap() {
+        WsMessageV2::Ok { msg: Some(msg), .. } => assert_eq!(msg.match_ids.unwrap(), ["all"]),
+        other => panic!("expected match filter, got {other:?}"),
+    }
+
+    for frame in [
+        br#"{"type":"event_finalized","sid":1,"msg":{"event_ticker":"E"}}"#.as_slice(),
+        br#"{"type":"ebattle_scores","sid":1,"msg":{"match_id":"m"}}"#.as_slice(),
+        br#"{"type":"milestone_updated","sid":1,"msg":{"milestone_id":"m"}}"#.as_slice(),
+    ] {
+        assert!(WsMessageV2::from_bytes(frame).is_err());
+        assert!(WsMessageRef::from_bytes(frame).is_err());
+    }
+}

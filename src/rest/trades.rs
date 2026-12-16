@@ -80,6 +80,7 @@ pub struct GetHistoricalMarketsParams {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GetHistoricalFillsParams {
+    /// One market ticker, or a comma-separated list of up to 100.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticker: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

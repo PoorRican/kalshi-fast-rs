@@ -199,8 +199,6 @@ pub struct Market {
     #[serde(default)]
     pub expected_expiration_time: Option<String>,
     #[serde(default)]
-    pub expiration_time: Option<String>,
-    #[serde(default)]
     pub latest_expiration_time: Option<String>,
     #[serde(default)]
     pub created_time: Option<String>,
@@ -259,13 +257,17 @@ pub struct Market {
     #[serde(default)]
     pub cap_strike: Option<f64>,
     #[serde(default)]
-    pub functional_strike: Option<String>,
-    #[serde(default)]
     pub custom_strike: Option<Map<String, Value>>,
     #[serde(default)]
     pub mve_collection_ticker: Option<String>,
     #[serde(default)]
     pub mve_selected_legs: Option<Vec<MveSelectedLeg>>,
+    /// For a combo market (`mve_collection_ticker` set): how many selected
+    /// legs may lose while it still resolves Yes; `0` is a standard combo.
+    /// Omitted when the collection no longer exists — such a combo has no
+    /// known rule, so `None` must not be read as standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub primary_participant_key: Option<String>,
     #[serde(default)]
@@ -901,6 +903,18 @@ mod tests {
         assert_eq!(market.exchange_index, Some(4));
         assert_eq!(market.strike_type.as_deref(), Some("structured"));
         assert_eq!(market.price_ranges.unwrap()[0].step, "0.0001");
+        assert_eq!(market.allowed_leg_misses, None);
+
+        // `expiration_time` and `functional_strike` left the Market schema;
+        // a stale payload keeps them only as untyped extras.
+        let combo: Market = serde_json::from_value(json!({
+            "ticker": "KXMVE-1", "mve_collection_ticker": "KXMVE", "allowed_leg_misses": 1,
+            "latest_expiration_time": "2026-12-31T00:00:00Z",
+            "expiration_time": "2026-12-31T00:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(combo.allowed_leg_misses, Some(1));
+        assert!(combo.extra.contains_key("expiration_time"));
         assert!(
             serde_json::from_value::<PriceRange>(json!({
                 "min_price": "0.0001", "max_price": "0.9999", "increment": "0.0001"

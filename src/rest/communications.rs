@@ -105,6 +105,12 @@ pub struct RFQ {
     pub updated_ts: Option<String>,
     #[serde(default)]
     pub rfq_batch_id: Option<String>,
+    /// For an RFQ on a combo (`mve_collection_ticker` set): how many selected
+    /// legs may lose while the combo still pays Yes; `0` is a standard combo.
+    /// A combo without it has no known rule and quotes on it are refused, so
+    /// `None` must not be read as standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }
@@ -161,6 +167,31 @@ pub struct CreateQuoteRequest {
     pub post_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subaccount: Option<u32>,
+    /// The RFQ's `allowed_leg_misses` as priced. Required when that value is
+    /// above `0` (otherwise `allowed_leg_misses_required`); a different value
+    /// is rejected with `allowed_leg_misses_mismatch`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_leg_misses: Option<u32>,
+}
+
+/// Counts over your latest 10,000 accepted quotes.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct QuoteCounts {
+    pub accepted_count: i64,
+    /// Accepted quotes you confirmed, apart from any in `penalized_count`.
+    pub confirmed_count: i64,
+    /// Accepted quotes cancelled in a way that counts toward your quote timeout.
+    pub penalized_count: i64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetQuoteStatsResponse {
+    pub single: QuoteCounts,
+    /// An accepted batch quote counts once.
+    pub batch: QuoteCounts,
+    /// When your latest quote burst began; omitted if you have had none.
+    #[serde(default)]
+    pub last_burst_started_ts: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -374,6 +405,54 @@ impl KalshiRestClient {
         .await
     }
 
+    /// Cancel a pending proposal you made. `409` if it is no longer pending.
+    pub async fn cancel_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}"
+        ));
+        self.send(
+            Method::DELETE,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    pub async fn reject_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}/reject"
+        ));
+        self.send(
+            Method::POST,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Accepted, confirmed and penalized quote counts, and the latest burst.
+    pub async fn get_quote_stats(&self) -> Result<GetQuoteStatsResponse, KalshiError> {
+        let path = Self::full_path("/communications/quotes/stats");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
     pub async fn get_rfqs(&self, params: GetRFQsParams) -> Result<GetRFQsResponse, KalshiError> {
         let path = Self::full_path("/communications/rfqs");
         self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
@@ -505,6 +584,10 @@ impl KalshiRestClient {
     }
 
     /// Create a pager for iterating over quotes page by page.
+    ///
+    /// With `rfq_id` set, Kalshi applies `limit` as given and that listing
+    /// must not be paged with the cursor, so the pager stops after one page:
+    /// send a `limit` large enough to return all of the RFQ's quotes.
     pub fn quotes_pager(&self, params: GetQuotesParams) -> CursorPager<Quote> {
         let client = self.clone();
         let base_params = params.clone();
@@ -513,8 +596,9 @@ impl KalshiRestClient {
             let mut page_params = base_params.clone();
             page_params.cursor = cursor;
             Box::pin(async move {
+                let single_page = page_params.rfq_id.is_some();
                 let resp = client.get_quotes(page_params).await?;
-                Ok((resp.quotes, resp.cursor))
+                Ok((resp.quotes, resp.cursor.filter(|_| !single_page)))
             })
         })
     }
@@ -551,13 +635,16 @@ impl KalshiRestClient {
     }
 
     /// Fetch all pages for quotes using cursor pagination.
+    ///
+    /// With `rfq_id` set this is a single request; see [`Self::quotes_pager`].
     pub async fn get_quotes_all(&self, params: GetQuotesParams) -> Result<Vec<Quote>, KalshiError> {
         self.paginate_cursor(params.cursor.clone(), |cursor| {
             let mut page_params = params.clone();
             page_params.cursor = cursor;
             async move {
+                let single_page = page_params.rfq_id.is_some();
                 let resp = self.get_quotes(page_params).await?;
-                Ok((resp.quotes, resp.cursor))
+                Ok((resp.quotes, resp.cursor.filter(|_| !single_page)))
             }
         })
         .await
@@ -647,8 +734,47 @@ mod tests {
             rest_remainder: true,
             post_only: Some(true),
             subaccount: None,
+            allowed_leg_misses: None,
         };
-        assert_eq!(serde_json::to_value(quote).unwrap()["post_only"], true);
+        let mut value = serde_json::to_value(&quote).unwrap();
+        assert_eq!(value["post_only"], true);
+        assert!(value.get("allowed_leg_misses").is_none());
+        value = serde_json::to_value(CreateQuoteRequest {
+            allowed_leg_misses: Some(1),
+            ..quote
+        })
+        .unwrap();
+        assert_eq!(value["allowed_leg_misses"], 1);
+    }
+
+    #[test]
+    fn quote_stats_and_combo_rfq_leg_misses() {
+        let stats: GetQuoteStatsResponse = serde_json::from_value(json!({
+            "single": {"accepted_count": 10, "confirmed_count": 8, "penalized_count": 1},
+            "batch": {"accepted_count": 0, "confirmed_count": 0, "penalized_count": 0}
+        }))
+        .unwrap();
+        assert_eq!(stats.single.confirmed_count, 8);
+        assert!(stats.last_burst_started_ts.is_none());
+
+        let rfq = |extra: Value| {
+            let mut body = json!({
+                "id": "r", "creator_id": "c", "market_ticker": "KXMVE-1",
+                "contracts_fp": "1.00", "status": "open",
+                "created_ts": "2026-12-04T00:00:00Z"
+            });
+            body.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<RFQ>(body).unwrap()
+        };
+        assert_eq!(
+            rfq(json!({"allowed_leg_misses": 1})).allowed_leg_misses,
+            Some(1)
+        );
+        let single = rfq(json!({}));
+        assert_eq!(single.allowed_leg_misses, None);
+        assert!(single.extra.is_empty());
     }
 
     #[test]

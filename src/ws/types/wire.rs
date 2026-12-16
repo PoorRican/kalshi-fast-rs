@@ -139,6 +139,41 @@ pub(super) enum WsWireMessage {
         sending_ts_ms: Option<i64>,
         msg: WsEventFeeUpdate,
     },
+    #[serde(rename = "event_finalized")]
+    EventFinalized {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsEventFinalized,
+    },
+    #[serde(rename = "milestone_updated")]
+    MilestoneUpdated {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsMilestoneUpdated,
+    },
+    #[serde(rename = "cover_market_lifecycle")]
+    CoverMarketLifecycle {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsMarketLifecycleV2,
+    },
+    #[serde(rename = "ebattle_scores")]
+    EbattleScores {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsEbattleScores,
+    },
+    #[serde(rename = "ebattle_scores_matchlist")]
+    EbattleScoresMatchlist {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsEbattleScoresMatchlist,
+    },
     #[serde(rename = "rfq_created")]
     RfqCreated {
         sid: Option<u64>,
@@ -480,6 +515,61 @@ impl WsWireMessage {
                 sending_ts_ms,
                 msg,
             } => WsMessageV2::Data(WsDataMessageV2::EventFeeUpdate {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            }),
+            WsWireMessage::EventFinalized {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsMessageV2::Data(WsDataMessageV2::EventFinalized {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            }),
+            WsWireMessage::MilestoneUpdated {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsMessageV2::Data(WsDataMessageV2::MilestoneUpdated {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            }),
+            WsWireMessage::CoverMarketLifecycle {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsMessageV2::Data(WsDataMessageV2::CoverMarketLifecycle {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            }),
+            WsWireMessage::EbattleScores {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsMessageV2::Data(WsDataMessageV2::EbattleScores {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            }),
+            WsWireMessage::EbattleScoresMatchlist {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsMessageV2::Data(WsDataMessageV2::EbattleScoresMatchlist {
                 sid,
                 seq,
                 sending_ts_ms,
@@ -836,6 +926,46 @@ pub(super) enum WsWireMessageRef<'a> {
         sending_ts_ms: Option<i64>,
         #[serde(borrow)]
         msg: WsEventFeeUpdateRef<'a>,
+    },
+    #[serde(rename = "event_finalized")]
+    EventFinalized {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        #[serde(borrow)]
+        msg: WsEventFinalizedRef<'a>,
+    },
+    #[serde(rename = "milestone_updated")]
+    MilestoneUpdated {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        #[serde(borrow)]
+        msg: WsMilestoneUpdatedRef<'a>,
+    },
+    #[serde(rename = "cover_market_lifecycle")]
+    CoverMarketLifecycle {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        #[serde(borrow)]
+        msg: WsMarketLifecycleV2Ref<'a>,
+    },
+    #[serde(rename = "ebattle_scores")]
+    EbattleScores {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        #[serde(borrow)]
+        msg: WsEbattleScoresRef<'a>,
+    },
+    #[serde(rename = "ebattle_scores_matchlist")]
+    EbattleScoresMatchlist {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        #[serde(borrow)]
+        msg: WsEbattleScoresMatchlistRef<'a>,
     },
     #[serde(rename = "rfq_created")]
     RfqCreated {
@@ -1201,6 +1331,61 @@ impl<'a> WsWireMessageRef<'a> {
                 sending_ts_ms,
                 msg,
             } => WsMessageRef::Data(WsDataMessageRef::EventFeeUpdate {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            }),
+            WsWireMessageRef::EventFinalized {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsMessageRef::Data(WsDataMessageRef::EventFinalized {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            }),
+            WsWireMessageRef::MilestoneUpdated {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsMessageRef::Data(WsDataMessageRef::MilestoneUpdated {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            }),
+            WsWireMessageRef::CoverMarketLifecycle {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsMessageRef::Data(WsDataMessageRef::CoverMarketLifecycle {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            }),
+            WsWireMessageRef::EbattleScores {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsMessageRef::Data(WsDataMessageRef::EbattleScores {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            }),
+            WsWireMessageRef::EbattleScoresMatchlist {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsMessageRef::Data(WsDataMessageRef::EbattleScoresMatchlist {
                 sid,
                 seq,
                 sending_ts_ms,

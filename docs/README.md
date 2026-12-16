@@ -3,8 +3,8 @@
 ## Spec Notes
 - Spec notes: `docs/spec-parity.md`
 
-The unreleased `0.11.0` refresh is source-breaking (deprecated `no_sub_title` and
-Perps `exchange_index` are now optional and `#[deprecated]`) on top of the `0.10.0` cutover. The
+The unreleased `0.12.0` refresh is source-breaking (see
+[Migrating from 0.11](#migrating-from-011)) on top of the `0.11.0` and `0.10.0` cutovers. The
 compatibility tuple in [`CHANGELOG.md`](../CHANGELOG.md) records the exact
 published Predictions and perps specifications, rather than treating the crate
 version or unchanged AsyncAPI version as a freshness signal.
@@ -88,6 +88,39 @@ future default flip followed by removal of the flag. Existing NO-leg consumers
 must coordinate their conversion and persisted data regime before opting in.
 Likewise, `update_interval_ms` remains opt-in; accepting its published schema
 does not establish that its future-dated rollout has occurred.
+
+## Migrating from 0.11
+
+- Read the fixed-point dollar fields. `GetBalanceResponse::portfolio_value`,
+  `Settlement::revenue`/`value` and
+  `GetPortfolioRestingOrderTotalValueResponse::total_resting_order_value` are
+  now `Option` and `#[deprecated]`; they round down to whole cents, so use
+  `portfolio_value_dollars`, `revenue_dollars`/`value_dollars` and
+  `total_resting_order_value_dollars`.
+- `AmendOrderV2Request::price` and `AmendMarginOrderRequest::price` are
+  `Option`: wrap the price in `Some(..)`, or pass `None` to keep the resting
+  price on a size-only or expiry-only amendment. An explicit `"0.0000"` is now
+  rejected by event markets and native Margin markets.
+- `get_margin_markets` takes `GetMarginMarketsParams { status, tickers }`.
+- `Market::expiration_time` and `Market::functional_strike` are gone; read
+  `latest_expiration_time`. A payload that still carries them lands in `extra`.
+- Match `MarginSubaccountType::ManagedIsolated` wherever you looked for
+  `Isolated` positions, and handle `Swaps` and `Unknown`.
+  `GetMarginBalanceResponse::settled_funds` is `Option` (omitted for
+  subaccount-restricted keys).
+- `allowed_leg_misses` being `None` on a combo market, RFQ or collection means
+  the rule is unknown, not standard. Quotes on a combo whose value is above `0`
+  must echo it in `CreateQuoteRequest::allowed_leg_misses`.
+- Struct literals need the new fields: `MarketPosition::netting_enabled`,
+  `CreateQuoteRequest::allowed_leg_misses`,
+  `WsUpdateSubscriptionParamsV2::match_ids`, `GetPositionsParams::sort_by`, the
+  exit-trigger slippage caps and `GetIncentiveProgramsParams` filters.
+- Exhaustive matches on `WsDataMessageV2`/`WsDataMessageRef`, `WsMsgType`,
+  `WsChannelV2`, `WsUpdateAction`, `MarginDataMessage`, `MarginChannel`,
+  `MarginLastUpdateReason`, `PaymentType` and
+  `IntraExchangeInstanceTransferStatus` need arms for the new variants.
+- Move per-user WebSocket connections from `warp_ws_url()` to `user_ws_url()`
+  (and the margin equivalents); Kalshi deprecated the `warp-ws` hosts.
 
 ## Migrating from 0.9
 

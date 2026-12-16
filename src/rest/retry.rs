@@ -81,6 +81,12 @@ pub(crate) fn build_http_error(
             None
         }
     };
+    // A 400 has one of three bodies: the error object under `error`, the
+    // error object itself, or a top-level `msg` alone.
+    #[derive(serde::Deserialize)]
+    struct MsgOnlyBody {
+        msg: String,
+    }
     let api_error = serde_json::from_slice::<WrappedErrorBody>(bytes)
         .ok()
         .and_then(|wrapped| normalize(wrapped.error))
@@ -88,6 +94,15 @@ pub(crate) fn build_http_error(
             serde_json::from_slice::<ErrorResponse>(bytes)
                 .ok()
                 .and_then(normalize)
+        })
+        .or_else(|| {
+            serde_json::from_slice::<MsgOnlyBody>(bytes)
+                .ok()
+                .map(|body| ErrorResponse {
+                    code: None,
+                    message: Some(body.msg),
+                    details: None,
+                })
         });
     KalshiError::Http {
         status,
@@ -126,4 +141,27 @@ pub(crate) fn retry_after_delay(headers: &HeaderMap) -> Option<Duration> {
     let now = SystemTime::now();
     let delta = ts.duration_since(now).ok()?;
     Some(delta)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn http_error_reads_all_three_published_400_bodies() {
+        let api_error = |body: &[u8]| match build_http_error(StatusCode::BAD_REQUEST, body, None) {
+            KalshiError::Http { api_error, .. } => api_error,
+            other => panic!("unexpected error: {other:?}"),
+        };
+        let wrapped = api_error(br#"{"error":{"code":"bad_request","details":"invalid cursor"}}"#)
+            .expect("wrapped body");
+        assert_eq!(wrapped.code.as_deref(), Some("bad_request"));
+        assert_eq!(wrapped.details.as_deref(), Some("invalid cursor"));
+        let flat = api_error(br#"{"code":"invalid_parameters","message":"m"}"#).expect("flat body");
+        assert_eq!(flat.code.as_deref(), Some("invalid_parameters"));
+        let msg_only = api_error(br#"{"msg":"invalid limit"}"#).expect("msg body");
+        assert_eq!(msg_only.code, None);
+        assert_eq!(msg_only.message.as_deref(), Some("invalid limit"));
+        assert!(api_error(b"not json").is_none());
+    }
 }
