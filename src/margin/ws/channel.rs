@@ -24,9 +24,12 @@ pub enum MarginChannel {
     /// Applied corporate actions.
     #[serde(rename = "corporate_actions")]
     CorporateActions,
-    /// Market activation and deactivation.
+    /// Market activation, deactivation and pre-open notifications.
     #[serde(rename = "market_lifecycle_v2")]
     MarketLifecycleV2,
+    /// Exchange-wide trading pauses and exchange status changes (no snapshot).
+    #[serde(rename = "exchange_status")]
+    ExchangeStatus,
 }
 
 impl crate::ws::protocol::Channel for MarginChannel {
@@ -47,6 +50,7 @@ impl crate::ws::protocol::Channel for MarginChannel {
             Self::OrderGroupUpdates => "order_group_updates",
             Self::CorporateActions => "corporate_actions",
             Self::MarketLifecycleV2 => "market_lifecycle_v2",
+            Self::ExchangeStatus => "exchange_status",
         }
     }
 }

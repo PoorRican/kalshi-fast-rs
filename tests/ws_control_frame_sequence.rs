@@ -300,6 +300,26 @@ fn published_feed_and_batch_events_dispatch_in_all_decode_paths() {
             r#"{"underlying_tickers":["Metal.XAU/USD"]}"#,
         ),
         (
+            "cover_market_lifecycle",
+            r#"{"market_ticker":"KXRFQRAINHOURS-35242N101831W-26DEC0106Z-12H-G0","determination_ts":1796155200,"result":"no","settlement_value":"0.0000","event_type":"determined"}"#,
+        ),
+        (
+            "milestone_updated",
+            r#"{"milestone_id":"39e357c5-c153-5faf-89a2-59d1bb1edd72","last_updated_ts_us":1796140552100001,"milestone":{"id":"39e357c5-c153-5faf-89a2-59d1bb1edd72","category":"Sports","type":"football_game","start_date":"2026-12-05T18:00:00Z","related_event_tickers":["KXNCAAFGAME-26DEC05TTUTAH"],"primary_event_tickers":["KXNCAAFGAME-26DEC05TTUTAH"],"title":"Texas Tech at Utah","notification_message":"Game starts soon","details":{"home_team_id":"721c6368-9a6a-47f1-8fdb-302f25594b6e","away_team_id":"8c2bb3a9-6c76-47f6-8ccb-eef514f2d166"},"source_ids":{},"last_updated_ts":"2026-12-01T15:55:52.100001Z"}}"#,
+        ),
+        (
+            "event_finalized",
+            r#"{"event_ticker":"KXBTCD-26MAY2018","finalized_ts":1669149841}"#,
+        ),
+        (
+            "ebattle_scores",
+            r#"{"event_id":"evt","match_id":"39e357c5-c153-5faf-89a2-59d1bb1edd72","received_at":1796140552692,"data":"{\"game\":\"esoccer\",\"status\":\"live\",\"home_score\":1}"}"#,
+        ),
+        (
+            "ebattle_scores_matchlist",
+            r#"{"match_ids":["39e357c5-c153-5faf-89a2-59d1bb1edd72"]}"#,
+        ),
+        (
             "rfq_batch_created",
             r#"{"id":"batch","creator_id":"creator","created_ts":"2024-12-01T10:00:00Z","legs":[],"rfqs":[]}"#,
         ),
@@ -340,6 +360,15 @@ fn published_feed_and_batch_events_dispatch_in_all_decode_paths() {
             WsMessageV2::Data(WsDataMessageV2::PythValue { .. }) => "pyth_value",
             WsMessageV2::Data(WsDataMessageV2::PythValueUnderlyingList { .. }) => {
                 "pyth_value_underlying_list"
+            }
+            WsMessageV2::Data(WsDataMessageV2::CoverMarketLifecycle { .. }) => {
+                "cover_market_lifecycle"
+            }
+            WsMessageV2::Data(WsDataMessageV2::MilestoneUpdated { .. }) => "milestone_updated",
+            WsMessageV2::Data(WsDataMessageV2::EventFinalized { .. }) => "event_finalized",
+            WsMessageV2::Data(WsDataMessageV2::EbattleScores { .. }) => "ebattle_scores",
+            WsMessageV2::Data(WsDataMessageV2::EbattleScoresMatchlist { .. }) => {
+                "ebattle_scores_matchlist"
             }
             WsMessageV2::Data(WsDataMessageV2::Communications { msg, .. }) => match msg {
                 WsCommunications::RfqBatchCreated(_) => "rfq_batch_created",
@@ -428,6 +457,10 @@ fn feed_and_batch_strings_borrow_the_original_wire_buffer() {
 fn malformed_published_events_are_errors_not_unknown_messages() {
     for frame in [
         br#"{"type":"pyth_value","sid":1,"msg":{}}"#.as_slice(),
+        br#"{"type":"event_finalized","sid":1,"msg":{"event_ticker":"E"}}"#.as_slice(),
+        br#"{"type":"milestone_updated","sid":1,"msg":{"milestone_id":"m"}}"#.as_slice(),
+        br#"{"type":"ebattle_scores","sid":1,"msg":{"match_id":"m"}}"#.as_slice(),
+        br#"{"type":"ebattle_scores_matchlist","sid":1,"msg":{}}"#.as_slice(),
         br#"{"type":"rfq_batch_deleted","sid":1,"msg":{}}"#.as_slice(),
     ] {
         assert!(WsMessageV2::from_bytes(frame).is_err());
@@ -445,5 +478,166 @@ fn escaped_control_filter_strings_remain_decodable() {
             assert_eq!(value, "Metal.XAU/USD");
         }
         other => panic!("expected filters, got {other:?}"),
+    }
+}
+
+#[test]
+fn december_2026_lifecycle_and_ebattle_payloads_decode_field_by_field() {
+    use kalshi_fast::{WsDataMessageRef, WsDataMessageV2, WsMarketLifecycleEventType};
+
+    let finalized = br#"{"type":"event_finalized","sending_ts_ms":1669149841234,"sid":5,"seq":11,"msg":{"event_ticker":"KXBTCD-26MAY2018","finalized_ts":1669149841}}"#;
+    let borrowed = WsMessageRef::from_bytes(finalized).unwrap();
+    match &borrowed {
+        WsMessageRef::Data(WsDataMessageRef::EventFinalized { msg, .. }) => {
+            assert_borrowed_from(finalized, &msg.event_ticker);
+            assert_eq!(msg.finalized_ts, 1669149841);
+        }
+        other => panic!("expected event_finalized, got {other:?}"),
+    }
+    assert_eq!(borrowed.sequence(), Some(11));
+
+    let milestone = br#"{"type":"milestone_updated","sending_ts_ms":1796140552692,"sid":5,"seq":11,"msg":{"milestone_id":"39e357c5","last_updated_ts_us":1796140552100001,"milestone":{"id":"39e357c5","title":"Texas Tech at Utah","details":{"home_team_id":"h"},"source_ids":{}}}}"#;
+    match WsMessageV2::from_bytes(milestone).unwrap() {
+        WsMessageV2::Data(WsDataMessageV2::MilestoneUpdated { msg, .. }) => {
+            assert_eq!(msg.milestone_id, "39e357c5");
+            assert_eq!(msg.last_updated_ts_us, 1796140552100001);
+            assert_eq!(msg.milestone["title"], "Texas Tech at Utah");
+            assert_eq!(msg.milestone["details"]["home_team_id"], "h");
+        }
+        other => panic!("expected milestone_updated, got {other:?}"),
+    }
+
+    // Cover-market `created` carries schedule and price structure but no
+    // additional_metadata.
+    let cover = br#"{"type":"cover_market_lifecycle","sid":16,"seq":1,"msg":{"market_ticker":"KXRFQRAINHOURS-X","event_type":"created","exchange_index":0,"open_ts":1,"close_ts":2,"price_level_structure":"linear_cent"}}"#;
+    match WsMessageV2::from_bytes(cover).unwrap() {
+        WsMessageV2::Data(WsDataMessageV2::CoverMarketLifecycle { msg, .. }) => {
+            assert_eq!(msg.event_type, WsMarketLifecycleEventType::Created);
+            assert_eq!(msg.close_ts, Some(2));
+            assert!(msg.additional_metadata.is_none());
+        }
+        other => panic!("expected cover_market_lifecycle, got {other:?}"),
+    }
+
+    let scores = br#"{"type":"ebattle_scores","sid":3,"seq":4,"msg":{"event_id":"evt","match_id":"mid","received_at":1796140552692,"data":"{\"game\":\"ebasketball\",\"live_data_delayed\":true}"}}"#;
+    match WsMessageRef::from_bytes(scores).unwrap() {
+        WsMessageRef::Data(WsDataMessageRef::EbattleScores { msg, .. }) => {
+            assert_borrowed_from(scores, &msg.match_id);
+            assert_eq!(msg.received_at, 1796140552692);
+            let state: serde_json::Value = serde_json::from_str(&msg.data).unwrap();
+            assert_eq!(state["live_data_delayed"], true);
+        }
+        other => panic!("expected ebattle_scores, got {other:?}"),
+    }
+}
+
+#[test]
+fn ebattle_match_filter_acknowledgement_and_subscribed_channels_decode() {
+    let ok = br#"{"type":"ok","id":2,"sid":1,"seq":1,"msg":{"match_ids":["all"]}}"#;
+    let borrowed = WsMessageRef::from_bytes(ok).unwrap();
+    match &borrowed {
+        WsMessageRef::Ok { msg: Some(msg), .. } => {
+            assert_borrowed_from(ok, &msg.match_ids.as_ref().unwrap()[0]);
+            assert!(msg.market_tickers.is_none());
+        }
+        other => panic!("expected match filter acknowledgement, got {other:?}"),
+    }
+    match borrowed.into_owned().unwrap() {
+        WsMessageV2::Ok { msg: Some(msg), .. } => assert_eq!(msg.match_ids.unwrap(), ["all"]),
+        other => panic!("expected owned acknowledgement, got {other:?}"),
+    }
+
+    for (name, channel) in [
+        ("ebattle_scores", kalshi_fast::WsChannelV2::EbattleScores),
+        (
+            "cover_market_lifecycle",
+            kalshi_fast::WsChannelV2::CoverMarketLifecycle,
+        ),
+    ] {
+        let ack = format!(r#"{{"type":"subscribed","id":1,"msg":{{"channel":"{name}","sid":7}}}}"#);
+        match WsMessageV2::from_bytes(ack.as_bytes()).unwrap() {
+            WsMessageV2::Subscribed {
+                sid, channel: got, ..
+            } => {
+                assert_eq!(sid, Some(7));
+                assert_eq!(got, Some(channel));
+            }
+            other => panic!("expected subscribed, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn rfq_allowed_leg_misses_is_optional_and_never_defaulted() {
+    use kalshi_fast::{WsCommunications, WsCommunicationsRef, WsDataMessageRef, WsDataMessageV2};
+
+    let rfq = |extra: &str| {
+        format!(
+            r#"{{"type":"rfq_created","sid":15,"seq":1,"msg":{{"id":"rfq_123","creator_id":"c","market_ticker":"KXMVE-X","created_ts":"2024-12-01T10:00:00Z","mve_collection_ticker":"KXMVE-24DEC"{extra}}}}}"#
+        )
+    };
+    for (extra, expected) in [
+        (r#","allowed_leg_misses":0"#, Some(0)),
+        (r#","allowed_leg_misses":2"#, Some(2)),
+        ("", None),
+    ] {
+        let frame = rfq(extra);
+        match WsMessageV2::from_bytes(frame.as_bytes()).unwrap() {
+            WsMessageV2::Data(WsDataMessageV2::Communications {
+                msg: WsCommunications::RfqCreated(msg),
+                ..
+            }) => assert_eq!(msg.allowed_leg_misses, expected),
+            other => panic!("expected rfq_created, got {other:?}"),
+        }
+        match WsMessageRef::from_bytes(frame.as_bytes()).unwrap() {
+            WsMessageRef::Data(WsDataMessageRef::Communications {
+                msg: WsCommunicationsRef::RfqCreated(msg),
+                ..
+            }) => {
+                assert_eq!(msg.allowed_leg_misses, expected);
+                assert_eq!(msg.into_owned().allowed_leg_misses, expected);
+            }
+            other => panic!("expected borrowed rfq_created, got {other:?}"),
+        }
+    }
+
+    for (extra, expected) in [(r#","allowed_leg_misses":1"#, Some(1)), ("", None)] {
+        let frame = format!(
+            r#"{{"type":"rfq_batch_created","sid":15,"seq":2,"msg":{{"id":"b","creator_id":"c","created_ts":"2024-12-01T10:00:00Z","legs":[],"rfqs":[]{extra}}}}}"#
+        );
+        match WsMessageRef::from_bytes(frame.as_bytes())
+            .unwrap()
+            .into_owned()
+            .unwrap()
+        {
+            WsMessageV2::Data(WsDataMessageV2::Communications {
+                msg: WsCommunications::RfqBatchCreated(msg),
+                ..
+            }) => assert_eq!(msg.allowed_leg_misses, expected),
+            other => panic!("expected rfq_batch_created, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn orderbook_snapshot_for_untouched_market_has_empty_market_id_and_zero_clock() {
+    use kalshi_fast::{WsDataMessageRef, WsDataMessageV2};
+
+    let frame = br#"{"type":"orderbook_snapshot","sid":2,"seq":1,"msg":{"market_ticker":"KXNEW-1","market_id":"","clock":0}}"#;
+    match WsMessageV2::from_bytes(frame).unwrap() {
+        WsMessageV2::Data(WsDataMessageV2::OrderbookSnapshot { msg, .. }) => {
+            assert_eq!(msg.market_ticker, "KXNEW-1");
+            assert!(msg.market_id.is_empty());
+            assert_eq!(msg.clock, Some(0));
+            assert!(msg.yes_dollars_fp.is_empty() && msg.no_dollars_fp.is_empty());
+        }
+        other => panic!("expected snapshot, got {other:?}"),
+    }
+    match WsMessageRef::from_bytes(frame).unwrap() {
+        WsMessageRef::Data(WsDataMessageRef::OrderbookSnapshot { msg, .. }) => {
+            assert!(msg.market_id.is_empty());
+            assert_eq!(msg.clock, Some(0));
+        }
+        other => panic!("expected borrowed snapshot, got {other:?}"),
     }
 }

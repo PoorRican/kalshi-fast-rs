@@ -66,17 +66,29 @@ pub struct MultivariateEventCollection {
     pub close_date: String,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub associated_events: Vec<AssociatedEvent>,
-    #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
-    pub associated_event_tickers: Vec<String>,
-    pub is_ordered: bool,
-    pub is_single_market_per_event: bool,
-    pub is_all_yes: bool,
+    #[serde(default)]
+    #[deprecated(note = "use associated_events")]
+    pub associated_event_tickers: Option<Vec<String>>,
+    #[serde(default)]
+    #[deprecated(note = "legacy field, always false; combo legs may be submitted in any order")]
+    pub is_ordered: Option<bool>,
+    #[serde(default)]
+    #[deprecated(note = "legacy field, always false; use associated_events")]
+    pub is_single_market_per_event: Option<bool>,
+    #[serde(default)]
+    #[deprecated(note = "legacy field, always false; use associated_events[].is_yes_only")]
+    pub is_all_yes: Option<bool>,
     pub size_min: i32,
     pub size_max: i32,
     pub functional_description: String,
     pub price_level_structure: String,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub price_ranges: Vec<PriceRange>,
+    /// Selected legs that may lose while a combo from this collection still
+    /// pays Yes (`0` is a standard collection). Omitted only when the rule
+    /// cannot be read; `None` does not mean standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }

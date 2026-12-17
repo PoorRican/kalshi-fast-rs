@@ -2,7 +2,11 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 
-/// Market lifecycle message (type: "market_lifecycle_v2")
+/// Market lifecycle message (type: "market_lifecycle_v2").
+///
+/// Also the payload of `multivariate_market_lifecycle` and
+/// `cover_market_lifecycle`. Cover-market (`KXRFQ`) `created` messages carry no
+/// `additional_metadata`; read title, rules and strike from REST.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WsMarketLifecycleV2 {
     pub market_ticker: String,
@@ -367,6 +371,70 @@ impl<'a> WsEventFeeUpdateRef<'a> {
             event_ticker: self.event_ticker.into_owned(),
             fee_type_override: self.fee_type_override.map(Cow::into_owned),
             fee_multiplier_override: self.fee_multiplier_override,
+        }
+    }
+}
+
+/// Event finalized message (type: "event_finalized").
+///
+/// Delivered on `market_lifecycle_v2` only, once every market in an event has
+/// settled, after the `settled` message for the last one. Multivariate
+/// (`KXMVE`) and cover (`KXRFQ`) events do not emit it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalized {
+    pub event_ticker: String,
+    /// Unix seconds; equals the `settled_ts` of the event's last market.
+    pub finalized_ts: i64,
+}
+
+/// Event finalized message (type: "event_finalized").
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalizedRef<'a> {
+    #[serde(borrow)]
+    pub event_ticker: Cow<'a, str>,
+    pub finalized_ts: i64,
+}
+
+impl<'a> WsEventFinalizedRef<'a> {
+    pub fn into_owned(self) -> WsEventFinalized {
+        WsEventFinalized {
+            event_ticker: self.event_ticker.into_owned(),
+            finalized_ts: self.finalized_ts,
+        }
+    }
+}
+
+/// Milestone updated message (type: "milestone_updated").
+///
+/// Delivered on `market_lifecycle_v2` (best effort) when a public milestone
+/// field other than `last_updated_ts` changes. The AsyncAPI types `milestone`
+/// as a free-form object: the complete public milestone as returned by
+/// `GET /milestones/{milestone_id}` at this revision. It is kept as a JSON map
+/// and can be decoded into the REST milestone type with
+/// `serde_json::from_value`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdated {
+    pub milestone_id: String,
+    /// The milestone's `last_updated_ts` at this update, in Unix microseconds.
+    pub last_updated_ts_us: i64,
+    pub milestone: Map<String, Value>,
+}
+
+/// Milestone updated message (type: "milestone_updated").
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdatedRef<'a> {
+    #[serde(borrow)]
+    pub milestone_id: Cow<'a, str>,
+    pub last_updated_ts_us: i64,
+    pub milestone: Map<String, Value>,
+}
+
+impl<'a> WsMilestoneUpdatedRef<'a> {
+    pub fn into_owned(self) -> WsMilestoneUpdated {
+        WsMilestoneUpdated {
+            milestone_id: self.milestone_id.into_owned(),
+            last_updated_ts_us: self.last_updated_ts_us,
+            milestone: self.milestone,
         }
     }
 }

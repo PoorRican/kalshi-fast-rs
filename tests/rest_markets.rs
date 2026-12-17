@@ -394,12 +394,14 @@ async fn audit_market_option_fields() {
         markets.markets.iter().map(|m| m.rules_primary.is_none()),
     ));
     let status_none = count_none(Box::new(markets.markets.iter().map(|m| m.status.is_none())));
-    let title_none = count_none(Box::new(markets.markets.iter().map(|m| m.title.is_none())));
+    let yes_sub_title_none = count_none(Box::new(
+        markets.markets.iter().map(|m| m.yes_sub_title.is_none()),
+    ));
 
     eprintln!("--- Market Option<_> audit (n = {n}) ---");
     eprintln!("event_ticker  None in {event_ticker_none}/{n}");
     eprintln!("market_type   None in {market_type_none}/{n}");
     eprintln!("rules_primary None in {rules_primary_none}/{n}");
     eprintln!("status        None in {status_none}/{n}");
-    eprintln!("title         None in {title_none}/{n}");
+    eprintln!("yes_sub_title None in {yes_sub_title_none}/{n}");
 }

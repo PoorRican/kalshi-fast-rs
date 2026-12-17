@@ -26,6 +26,11 @@ pub struct WsRfqCreated {
     pub created_ts: String,
     #[serde(default)]
     pub mve_collection_ticker: Option<String>,
+    /// Number of selected legs that may lose while the combo still pays Yes;
+    /// `0` is a standard combo. Omitted for non-MVE RFQs and when the
+    /// collection's rule cannot be read: `None` does not mean standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub mve_selected_legs: Option<Vec<WsMveSelectedLeg>>,
     #[serde(default)]
@@ -190,6 +195,11 @@ pub struct WsRfqCreatedRef<'a> {
     pub mve_collection_ticker: Option<Cow<'a, str>>,
     #[serde(default, borrow)]
     pub mve_selected_legs: Option<Vec<WsMveSelectedLegRef<'a>>>,
+    /// Number of selected legs that may lose while the combo still pays Yes;
+    /// `0` is a standard combo. Omitted for non-MVE RFQs and when the
+    /// collection's rule cannot be read: `None` does not mean standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(
         default,
         borrow,
@@ -214,6 +224,7 @@ impl<'a> WsRfqCreatedRef<'a> {
                     .map(WsMveSelectedLegRef::into_owned)
                     .collect()
             }),
+            allowed_leg_misses: self.allowed_leg_misses,
             rfq_batch_id: self.rfq_batch_id.map(Cow::into_owned),
         }
     }

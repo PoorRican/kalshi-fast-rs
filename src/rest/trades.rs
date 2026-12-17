@@ -27,6 +27,7 @@ pub struct Trade {
     /// Deprecated 2026-05-07. Use `taker_outcome_side` / `taker_book_side`.
     /// Optional to tolerate eventual removal by the exchange.
     #[serde(default)]
+    #[deprecated(note = "use taker_outcome_side (or taker_book_side)")]
     pub taker_side: Option<TradeTakerSide>,
     /// Normalized taker outcome side (yes | no).
     pub taker_outcome_side: TradeTakerSide,
@@ -323,7 +324,9 @@ mod tests {
         });
         let trade: Trade = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(trade.count_fp, "1.25");
-        assert!(trade.taker_side.is_none());
+        #[allow(deprecated)]
+        let legacy_taker_side = trade.taker_side;
+        assert!(legacy_taker_side.is_none());
         value.as_object_mut().unwrap().remove("taker_book_side");
         assert!(serde_json::from_value::<Trade>(value).is_err());
     }
