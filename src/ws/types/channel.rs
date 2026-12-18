@@ -9,6 +9,9 @@ pub enum WsChannelV2 {
     Trade,
     MarketLifecycleV2,
     MultivariateMarketLifecycle,
+    /// Lifecycle of on-request cover markets (`KXRFQ` tickers), which
+    /// `market_lifecycle_v2` leaves out.
+    CoverMarketLifecycle,
     OrderbookDelta,
     Fill,
     MarketPositions,
@@ -20,6 +23,9 @@ pub enum WsChannelV2 {
     #[serde(rename = "cfbenchmarks_value_5hz")]
     CfbenchmarksValue5hz,
     PythValue,
+    /// Live eSoccer/eFootball and eBasketball scores. A new subscription is
+    /// empty until `subscribe_matches` is sent.
+    EbattleScores,
 }
 impl WsChannelV2 {
     pub fn as_str(self) -> &'static str {
@@ -28,6 +34,7 @@ impl WsChannelV2 {
             Self::Trade => "trade",
             Self::MarketLifecycleV2 => "market_lifecycle_v2",
             Self::MultivariateMarketLifecycle => "multivariate_market_lifecycle",
+            Self::CoverMarketLifecycle => "cover_market_lifecycle",
             Self::OrderbookDelta => "orderbook_delta",
             Self::Fill => "fill",
             Self::MarketPositions => "market_positions",
@@ -37,6 +44,7 @@ impl WsChannelV2 {
             Self::CfbenchmarksValue => "cfbenchmarks_value",
             Self::CfbenchmarksValue5hz => "cfbenchmarks_value_5hz",
             Self::PythValue => "pyth_value",
+            Self::EbattleScores => "ebattle_scores",
         }
     }
 
@@ -52,6 +60,7 @@ impl WsChannelV2 {
                 | Self::CfbenchmarksValue
                 | Self::CfbenchmarksValue5hz
                 | Self::PythValue
+                | Self::EbattleScores
         )
     }
 }
@@ -87,5 +96,20 @@ mod tests {
         assert!(!WsChannelV2::Ticker.is_private());
         assert!(!WsChannelV2::Trade.is_private());
         assert!(!WsChannelV2::MarketLifecycleV2.is_private());
+        assert!(!WsChannelV2::CoverMarketLifecycle.is_private());
+        assert!(WsChannelV2::EbattleScores.is_private());
+    }
+
+    #[test]
+    fn channel_names_round_trip_through_serde() {
+        for channel in [
+            WsChannelV2::CoverMarketLifecycle,
+            WsChannelV2::EbattleScores,
+            WsChannelV2::CfbenchmarksValue5hz,
+        ] {
+            let json = serde_json::to_string(&channel).unwrap();
+            assert_eq!(json, format!("\"{}\"", channel.as_str()));
+            assert_eq!(serde_json::from_str::<WsChannelV2>(&json).unwrap(), channel);
+        }
     }
 }

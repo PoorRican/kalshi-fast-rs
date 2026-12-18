@@ -1,4 +1,6 @@
 #![cfg(feature = "live-tests")]
+// CreateRFQRequest literals must name the deprecated `target_cost_centi_cents`.
+#![allow(deprecated)]
 
 //! # ⚠️  Known-failing tests
 //!
@@ -171,6 +173,7 @@ async fn test_quote_lifecycle() {
                 rest_remainder: false,
                 post_only: None,
                 subaccount: None,
+                allowed_leg_misses: None,
             })
             .await
     })

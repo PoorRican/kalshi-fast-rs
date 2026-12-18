@@ -1,6 +1,25 @@
+use crate::error::KalshiError;
 use crate::ws::protocol::{ControlAction, EventContractProtocol, WsProtocol};
+use crate::ws::types::WsUpdateSubscriptionCmd;
 
 use std::collections::{BTreeMap, HashMap};
+use tokio_tungstenite::tungstenite::Message;
+
+/// Encode the follow-up command returned by
+/// [`SubscriptionTracker::handle_control_action`].
+pub(crate) fn follow_up_frame<P: WsProtocol>(
+    follow_up: Option<(u64, P::UpdateParams)>,
+) -> Result<Option<Message>, KalshiError> {
+    let Some((id, params)) = follow_up else {
+        return Ok(None);
+    };
+    let cmd = WsUpdateSubscriptionCmd {
+        id,
+        cmd: "update_subscription",
+        params,
+    };
+    Ok(Some(Message::Text(serde_json::to_string(&cmd)?)))
+}
 
 pub(crate) struct SubscriptionTracker<P: WsProtocol = EventContractProtocol> {
     next_id: u64,
@@ -62,14 +81,24 @@ impl<P: WsProtocol> SubscriptionTracker<P> {
         P::apply_update(&mut self.active, update);
     }
 
-    pub(crate) fn handle_control_action(&mut self, action: ControlAction) {
+    /// Apply a control frame to the tracked state.
+    ///
+    /// A `subscribed` acknowledgement can require a follow-up
+    /// `update_subscription` (command id and params) that the caller must
+    /// send: selection state the `subscribe` command cannot carry. It is
+    /// already recorded as a pending update, so an unsent or unacknowledged
+    /// follow-up is retried by the next reconnect replay.
+    pub(crate) fn handle_control_action(
+        &mut self,
+        action: ControlAction,
+    ) -> Option<(u64, P::UpdateParams)> {
         match action {
             ControlAction::Subscribed {
                 cmd_id,
                 sid,
                 channel,
             } => {
-                self.handle_subscribed_channel(cmd_id, Some(sid), channel.as_deref());
+                return self.handle_subscribed_channel(cmd_id, Some(sid), channel.as_deref());
             }
             ControlAction::Unsubscribed { cmd_id, sid } => {
                 self.handle_unsubscribed(cmd_id, sid);
@@ -83,6 +112,7 @@ impl<P: WsProtocol> SubscriptionTracker<P> {
                 self.drop_pending_update(cmd_id);
             }
         }
+        None
     }
 
     #[cfg(test)]
@@ -95,18 +125,22 @@ impl<P: WsProtocol> SubscriptionTracker<P> {
         id: Option<u64>,
         sid: Option<u64>,
         channel: Option<&str>,
-    ) {
+    ) -> Option<(u64, P::UpdateParams)> {
         let (id, sid) = match (id, sid) {
             (Some(id), Some(sid)) => (id, sid),
-            _ => return,
+            _ => return None,
         };
-        if let Some(params) = P::take_subscribed(&mut self.pending, id, channel) {
-            if let Some(active) = self.active.get_mut(&sid) {
-                P::merge_subscribe(active, params);
-            } else {
-                self.active.insert(sid, params);
-            }
+        let mut params = P::take_subscribed(&mut self.pending, id, channel)?;
+        let deferred = P::deferred_update(sid, &mut params);
+        if let Some(active) = self.active.get_mut(&sid) {
+            P::merge_subscribe(active, params);
+        } else {
+            self.active.insert(sid, params);
         }
+        let update = deferred?;
+        let update_id = self.next_cmd_id();
+        self.pending_updates.insert(update_id, update.clone());
+        Some((update_id, update))
     }
 
     pub(crate) fn handle_unsubscribed(&mut self, id: Option<u64>, sid: Option<u64>) {
@@ -232,6 +266,7 @@ mod tests {
             send_initial_snapshot: Some(true),
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&update);
 
@@ -277,6 +312,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&update);
 
@@ -305,6 +341,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&update);
 
@@ -333,6 +370,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["ETHUSD_RR".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&add);
         let updated = tracker.active.get(&7).unwrap();
@@ -351,6 +389,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&remove);
         let updated = tracker.active.get(&7).unwrap();
@@ -380,6 +419,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.record_update_cmd(99, update);
 
@@ -418,6 +458,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.record_update_cmd(99, update);
         tracker.drop_pending_update(99);
@@ -483,6 +524,7 @@ mod tests {
                 send_initial_snapshot: None,
                 index_ids: None,
                 underlying_tickers: None,
+                match_ids: None,
             },
         );
         tracker.record_unsubscribe_cmd(88, vec![20]);
@@ -520,6 +562,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.record_update_cmd(99, update);
         assert_eq!(tracker.pending_updates.len(), 1);
@@ -554,6 +597,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         let mut indexlist = update.clone();
         indexlist.action = WsUpdateAction::Indexlist;
@@ -619,6 +663,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         }
     }
 
@@ -708,6 +753,145 @@ mod tests {
             Some(vec!["Metal.XAU/USD".into()])
         );
     }
+    fn ebattle_tracker() -> (SubscriptionTracker, u64) {
+        let mut tracker = SubscriptionTracker::default();
+        let id = tracker.next_cmd_id();
+        tracker.record_subscribe_cmd(
+            id,
+            WsSubscriptionParamsV2 {
+                channels: vec![WsChannelV2::Ticker, WsChannelV2::EbattleScores],
+                match_ids: Some(vec!["m-1".into()]),
+                ..Default::default()
+            },
+        );
+        (tracker, id)
+    }
+
+    #[test]
+    fn ebattle_ack_defers_the_match_selection_to_a_follow_up_update() {
+        let (mut tracker, id) = ebattle_tracker();
+        // Only the eBattle acknowledgement carries the selection.
+        assert!(
+            tracker
+                .handle_control_action(ControlAction::Subscribed {
+                    cmd_id: Some(id),
+                    sid: 5,
+                    channel: Some("ticker".into()),
+                })
+                .is_none()
+        );
+        assert_eq!(tracker.active[&5].match_ids, None);
+        let (follow_up_id, follow_up) = tracker
+            .handle_control_action(ControlAction::Subscribed {
+                cmd_id: Some(id),
+                sid: 6,
+                channel: Some("ebattle_scores".into()),
+            })
+            .expect("follow-up update");
+        assert_ne!(follow_up_id, id);
+        assert_eq!(
+            serde_json::to_value(&follow_up).unwrap(),
+            serde_json::json!({"action":"subscribe_matches","sid":6,"match_ids":["m-1"]})
+        );
+        crate::ws::types::validate_update(&follow_up).expect("follow-up is a valid command");
+        // The selection is not live until the exchange acknowledges it.
+        assert_eq!(tracker.active[&6].match_ids, None);
+        assert!(
+            tracker
+                .handle_control_action(ControlAction::Ok {
+                    cmd_id: follow_up_id
+                })
+                .is_none()
+        );
+        assert_eq!(tracker.active[&6].match_ids, Some(vec!["m-1".into()]));
+
+        let mut add = update(WsUpdateAction::SubscribeMatches, 6);
+        add.match_ids = Some(vec!["m-2".into()]);
+        tracker.record_update_cmd(20, add);
+        tracker.handle_control_action(ControlAction::Ok { cmd_id: 20 });
+        let mut remove = update(WsUpdateAction::UnsubscribeMatches, 6);
+        remove.match_ids = Some(vec!["m-1".into()]);
+        tracker.record_update_cmd(21, remove);
+        tracker.handle_control_action(ControlAction::Ok { cmd_id: 21 });
+        // Listing matches never changes the tracked selection.
+        tracker.record_update_cmd(22, update(WsUpdateAction::Matchlist, 6));
+        assert!(tracker.pending_updates.is_empty());
+
+        let replay = tracker.prepare_resubscribe();
+        assert_eq!(replay.len(), 2);
+        for params in &replay {
+            EventContractProtocol::validate_subscribe(params).expect("replay valid");
+            let expected = params
+                .channels
+                .contains(&WsChannelV2::EbattleScores)
+                .then(|| vec!["m-2".to_string()]);
+            assert_eq!(params.match_ids, expected);
+        }
+    }
+
+    #[test]
+    fn ebattle_follow_up_outcome_decides_the_replayed_selection() {
+        let ack = |tracker: &mut SubscriptionTracker, id| {
+            tracker
+                .handle_control_action(ControlAction::Subscribed {
+                    cmd_id: Some(id),
+                    sid: 6,
+                    channel: Some("ebattle_scores".into()),
+                })
+                .expect("follow-up update")
+                .0
+        };
+        let ebattle = |replay: Vec<WsSubscriptionParamsV2>| {
+            replay
+                .into_iter()
+                .find(|p| p.channels == [WsChannelV2::EbattleScores])
+                .expect("ebattle replay")
+        };
+
+        // Unacknowledged at disconnect: the latest intent is replayed.
+        let (mut tracker, id) = ebattle_tracker();
+        ack(&mut tracker, id);
+        assert_eq!(
+            ebattle(tracker.prepare_resubscribe()).match_ids,
+            Some(vec!["m-1".into()])
+        );
+
+        // Rejected: the subscription stays, the selection is dropped.
+        let (mut tracker, id) = ebattle_tracker();
+        let follow_up_id = ack(&mut tracker, id);
+        tracker.handle_control_action(ControlAction::Error {
+            cmd_id: follow_up_id,
+        });
+        assert_eq!(ebattle(tracker.prepare_resubscribe()).match_ids, None);
+
+        // A repeated subscribe acknowledgement keeps the acknowledged filter.
+        let (mut tracker, id) = ebattle_tracker();
+        let follow_up_id = ack(&mut tracker, id);
+        tracker.handle_control_action(ControlAction::Ok {
+            cmd_id: follow_up_id,
+        });
+        tracker.record_subscribe_cmd(
+            40,
+            WsSubscriptionParamsV2 {
+                channels: vec![WsChannelV2::EbattleScores],
+                ..Default::default()
+            },
+        );
+        assert!(
+            tracker
+                .handle_control_action(ControlAction::Subscribed {
+                    cmd_id: Some(40),
+                    sid: 6,
+                    channel: Some("ebattle_scores".into()),
+                })
+                .is_none()
+        );
+        assert_eq!(
+            ebattle(tracker.prepare_resubscribe()).match_ids,
+            Some(vec!["m-1".into()])
+        );
+    }
+
     #[test]
     fn margin_repeated_orderbook_and_pending_update_replay_union() {
         use crate::margin::ws::channel::MarginChannel;

@@ -42,7 +42,7 @@ pub trait WsProtocol: private::Sealed + Send + 'static {
     type Channel: Channel;
     type SubscribeParams: Clone + Default + Serialize + Send + 'static;
     #[doc(hidden)]
-    type UpdateParams: Clone + Send + 'static;
+    type UpdateParams: Clone + Serialize + Send + 'static;
 
     fn ws_url(env: &KalshiEnvironment) -> &str;
     fn signing_path() -> &'static str;
@@ -66,6 +66,15 @@ pub trait WsProtocol: private::Sealed + Send + 'static {
         _channel: Option<&str>,
     ) -> Option<Self::SubscribeParams> {
         pending.remove(&id)
+    }
+    /// Split selection state that a `subscribe` command cannot carry out of
+    /// freshly acknowledged params, as the update that applies it to `sid`.
+    #[doc(hidden)]
+    fn deferred_update(
+        _sid: u64,
+        _params: &mut Self::SubscribeParams,
+    ) -> Option<Self::UpdateParams> {
+        None
     }
 }
 
@@ -91,6 +100,9 @@ fn project_event_options(params: &mut crate::ws::types::WsSubscriptionParamsV2) 
     }
     if !has(C::PythValue) {
         params.underlying_tickers = None;
+    }
+    if !has(C::EbattleScores) {
+        params.match_ids = None;
     }
 }
 
@@ -193,12 +205,14 @@ impl WsProtocol for EventContractProtocol {
             WsUpdateAction::AddMarkets
                 | WsUpdateAction::SubscribeIndices
                 | WsUpdateAction::SubscribeUnderlyings
+                | WsUpdateAction::SubscribeMatches
         );
         let remove = matches!(
             update.action,
             WsUpdateAction::DeleteMarkets
                 | WsUpdateAction::UnsubscribeIndices
                 | WsUpdateAction::UnsubscribeUnderlyings
+                | WsUpdateAction::UnsubscribeMatches
         );
         if !add && !remove {
             return;
@@ -213,6 +227,12 @@ impl WsProtocol for EventContractProtocol {
             apply_values(
                 &mut params.underlying_tickers,
                 update.underlying_tickers.as_deref().unwrap_or_default(),
+                add,
+            );
+        } else if update.action.is_match_action() {
+            apply_values(
+                &mut params.match_ids,
+                update.match_ids.as_deref().unwrap_or_default(),
                 add,
             );
         } else {
@@ -264,7 +284,27 @@ impl WsProtocol for EventContractProtocol {
             crate::ws::types::WsUpdateAction::GetSnapshot
                 | crate::ws::types::WsUpdateAction::Indexlist
                 | crate::ws::types::WsUpdateAction::UnderlyingList
+                | crate::ws::types::WsUpdateAction::Matchlist
         )
+    }
+
+    fn deferred_update(sid: u64, params: &mut Self::SubscribeParams) -> Option<Self::UpdateParams> {
+        // `subscribe` has no match filter; the selection is applied by an
+        // update and becomes tracked state again once that update is acked.
+        let match_ids = params.match_ids.take().filter(|ids| !ids.is_empty())?;
+        Some(crate::ws::types::WsUpdateSubscriptionParamsV2 {
+            action: crate::ws::types::WsUpdateAction::SubscribeMatches,
+            sid: Some(sid),
+            sids: None,
+            market_ticker: None,
+            market_tickers: None,
+            market_id: None,
+            market_ids: None,
+            send_initial_snapshot: None,
+            index_ids: None,
+            underlying_tickers: None,
+            match_ids: Some(match_ids),
+        })
     }
 
     fn merge_subscribe(active: &mut Self::SubscribeParams, incoming: Self::SubscribeParams) {
@@ -274,7 +314,13 @@ impl WsProtocol for EventContractProtocol {
         if !active.channels.contains(&WsChannelV2::OrderbookDelta)
             || !incoming.channels.contains(&WsChannelV2::OrderbookDelta)
         {
+            // Only updates change an eBattle match filter, so a repeated
+            // subscribe acknowledgement keeps the acknowledged selection.
+            let match_ids = active.match_ids.take();
             *active = incoming;
+            if active.match_ids.is_none() && active.channels.contains(&WsChannelV2::EbattleScores) {
+                active.match_ids = match_ids;
+            }
             return;
         }
         let mut values = active.market_tickers.take().unwrap_or_default();

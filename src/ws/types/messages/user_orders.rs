@@ -16,6 +16,9 @@ pub enum WsLastUpdateReason {
     PostOnlyCrossCancel,
     ReduceOnlyCancel,
     SettlementBoundsCancel,
+    /// A reason published after this release; the frame still decodes.
+    #[serde(other)]
+    Unknown,
 }
 
 /// User order update payload (type: "user_order").

@@ -5,7 +5,7 @@ use crate::ws::event::{ReaderItem, WsEvent, WsReaderMode};
 use crate::ws::low_level::{WsLowLevelClient, close_error};
 use crate::ws::protocol::{WsProtocol, parse_control_message};
 use crate::ws::reconnect::WsReconnectConfig;
-use crate::ws::subscription::SubscriptionTracker;
+use crate::ws::subscription::{SubscriptionTracker, follow_up_frame};
 
 use bytes::Bytes;
 use std::sync::Arc;
@@ -136,21 +136,37 @@ pub(crate) async fn handle_incoming_message<P: WsProtocol>(
         Message::Pong(_) => Ok(()),
         Message::Close(frame) => Err(close_error(frame.as_ref())),
         Message::Text(text) => {
-            handle_payload::<P>(Bytes::from(text), tracker, event_tx, mode).await
+            let follow_up = handle_payload::<P>(Bytes::from(text), tracker, event_tx, mode).await?;
+            send_follow_up(client, follow_up).await
         }
         Message::Binary(data) => {
-            handle_payload::<P>(Bytes::from(data), tracker, event_tx, mode).await
+            let follow_up = handle_payload::<P>(Bytes::from(data), tracker, event_tx, mode).await?;
+            send_follow_up(client, follow_up).await
         }
         _ => Ok(()),
     }
 }
 
+/// A send failure surfaces as a transport error; the follow-up stays recorded
+/// in the tracker, so the reconnect replay restores it.
+async fn send_follow_up<P: WsProtocol>(
+    client: &mut WsLowLevelClient<P>,
+    follow_up: Option<Message>,
+) -> Result<(), KalshiError> {
+    match follow_up {
+        Some(frame) => client.send_raw(frame).await,
+        None => Ok(()),
+    }
+}
+
+/// Track and forward one payload. Returns the command frame the tracker wants
+/// sent in response (see `SubscriptionTracker::handle_control_action`).
 pub(crate) fn handle_payload<'a, P: WsProtocol>(
     bytes: Bytes,
     tracker: &'a Arc<Mutex<SubscriptionTracker<P>>>,
     event_tx: &'a mpsc::Sender<ReaderItem<P::Message>>,
     mode: WsReaderMode,
-) -> impl Future<Output = Result<(), KalshiError>> + 'a {
+) -> impl Future<Output = Result<Option<Message>, KalshiError>> + 'a {
     let available_at = {
         #[cfg(feature = "timed-reader")]
         {
@@ -162,11 +178,12 @@ pub(crate) fn handle_payload<'a, P: WsProtocol>(
         }
     };
     async move {
+        let mut follow_up = None;
         match mode {
             WsReaderMode::Owned => {
                 let msg = P::parse_message(&bytes)?;
                 if let Some(action) = P::control_action(&msg) {
-                    tracker.lock().await.handle_control_action(action);
+                    follow_up = tracker.lock().await.handle_control_action(action);
                 }
                 event_tx
                     .send(wrap_event(WsEvent::Message(msg), available_at))
@@ -176,7 +193,7 @@ pub(crate) fn handle_payload<'a, P: WsProtocol>(
             WsReaderMode::Raw => {
                 let raw = crate::ws::types::WsRawEvent::new(bytes);
                 if let Ok(Some(action)) = parse_control_message(raw.as_slice()) {
-                    tracker.lock().await.handle_control_action(action);
+                    follow_up = tracker.lock().await.handle_control_action(action);
                 }
                 event_tx
                     .send(wrap_event(WsEvent::Raw(raw), available_at))
@@ -184,7 +201,7 @@ pub(crate) fn handle_payload<'a, P: WsProtocol>(
                     .map_err(|_| KalshiError::Ws("websocket reader closed".to_string()))?;
             }
         }
-        Ok(())
+        follow_up_frame::<P>(follow_up)
     }
 }
 

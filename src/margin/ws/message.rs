@@ -22,6 +22,7 @@ pub enum MarginDataMessage {
     OrderbookSnapshot(MarginEnvelope<OrderbookSnapshotMsg>),
     CorporateActionsDelta(MarginEnvelope<CorporateActionsDeltaMsg>),
     MarketLifecycleV2(MarginEnvelope<MarketLifecycleV2Msg>),
+    ExchangeStatus(MarginEnvelope<ExchangeStatusMsg>),
     // -- control messages ----------------------------------------------------
     Subscribed {
         id: Option<u64>,
@@ -109,6 +110,7 @@ impl MarginDataMessage {
             Self::OrderbookSnapshot(e) => e.sending_ts_ms,
             Self::CorporateActionsDelta(e) => e.sending_ts_ms,
             Self::MarketLifecycleV2(e) => e.sending_ts_ms,
+            Self::ExchangeStatus(e) => e.sending_ts_ms,
             Self::Subscribed { sending_ts_ms, .. }
             | Self::Unsubscribed { sending_ts_ms, .. }
             | Self::Ok { sending_ts_ms, .. }
@@ -143,6 +145,8 @@ enum MarginWireMessage {
     CorporateActionsDelta(SequencedMarginEnvelope<CorporateActionsDeltaMsg>),
     #[serde(rename = "market_lifecycle_v2")]
     MarketLifecycleV2(SequencedMarginEnvelope<MarketLifecycleV2Msg>),
+    #[serde(rename = "exchange_status")]
+    ExchangeStatus(SequencedMarginEnvelope<ExchangeStatusMsg>),
     #[serde(rename = "subscribed")]
     Subscribed {
         id: Option<u64>,
@@ -195,6 +199,7 @@ impl From<MarginWireMessage> for MarginDataMessage {
             MarginWireMessage::OrderGroupUpdates(e) => Self::OrderGroupUpdates(e.into()),
             MarginWireMessage::CorporateActionsDelta(e) => Self::CorporateActionsDelta(e.into()),
             MarginWireMessage::MarketLifecycleV2(e) => Self::MarketLifecycleV2(e.into()),
+            MarginWireMessage::ExchangeStatus(e) => Self::ExchangeStatus(e.into()),
             MarginWireMessage::Subscribed {
                 id,
                 sid,
@@ -374,6 +379,27 @@ pub enum MarginLastUpdateReason {
     Trade,
     PostOnlyCrossCancel,
     ReduceOnlyCancel,
+    SettlementBoundsCancel,
+    /// A reason published after this release; the frame still decodes.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How the subaccount named by a private margin frame is margined.
+///
+/// A market's isolated subaccount (numbered 64 through 4095) reports
+/// `managed_isolated`; treat it as isolated. `swaps` is published for REST
+/// rows and accepted here so a shared value cannot fail a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarginWsSubaccountType {
+    Cross,
+    Isolated,
+    ManagedIsolated,
+    Swaps,
+    /// A type published after this release; the frame still decodes.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -433,6 +459,8 @@ pub struct OrderbookDeltaMsg {
     #[serde(default)]
     pub subaccount: Option<i64>,
     #[serde(default)]
+    pub subaccount_type: Option<MarginWsSubaccountType>,
+    #[serde(default)]
     pub ts_ms: Option<i64>,
 }
 
@@ -490,6 +518,8 @@ pub struct TradeMsg {
     pub price: String,
     pub count: String,
     pub taker_side: MarginSide,
+    /// True if the trade was matched off book as a block trade.
+    pub is_block_trade: bool,
     pub ts_ms: i64,
 }
 
@@ -513,6 +543,8 @@ pub struct FillMsg {
     pub post_position: String,
     #[serde(default)]
     pub subaccount: Option<i64>,
+    #[serde(default)]
+    pub subaccount_type: Option<MarginWsSubaccountType>,
     pub order_source: MarginOrderSource,
 }
 
@@ -544,6 +576,8 @@ pub struct UserOrderMsg {
     pub last_update_reason: Option<MarginLastUpdateReason>,
     #[serde(default)]
     pub subaccount_number: Option<i64>,
+    #[serde(default)]
+    pub subaccount_type: Option<MarginWsSubaccountType>,
     pub order_source: MarginOrderSource,
 }
 
@@ -655,6 +689,36 @@ pub struct MarketLifecycleV2Msg {
     pub market_ticker: String,
     pub event_type: MarginMarketLifecycleEventType,
     pub is_deactivated: bool,
+    /// Whether the market is in a pre-open session (orders can rest, nothing
+    /// executes). The AsyncAPI lists it as required, but pre-open sessions are
+    /// announced as not live yet, so an absent flag decodes as `None`.
+    #[serde(default)]
+    pub is_pre_open: Option<bool>,
+    /// The session's bounds while `is_pre_open` is true.
+    #[serde(default)]
+    pub pre_open: Option<MarginMarketPreOpen>,
+}
+
+/// Bounds of a margin pre-open session, in Unix milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct MarginMarketPreOpen {
+    pub start_ts_ms: i64,
+    pub end_ts_ms: i64,
+}
+
+/// Exchange-wide status change (type: "exchange_status").
+///
+/// Trading messages carry `trading_active`; exchange status messages carry
+/// `exchange_active`. Trading is open exchange-wide only while both are true,
+/// and a message supersedes the REST status only for the flag it carries.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ExchangeStatusMsg {
+    #[serde(default)]
+    pub exchange_active: Option<bool>,
+    #[serde(default)]
+    pub trading_active: Option<bool>,
+    /// Unix milliseconds at which the exchange published the change.
+    pub ts_ms: i64,
 }
 
 #[cfg(test)]
@@ -761,6 +825,7 @@ mod tests {
                 "price": "50000.00",
                 "count": "1.0",
                 "taker_side": "bid",
+                "is_block_trade": false,
                 "ts_ms": 1_700_000_000_000_i64
             }
         });
@@ -858,7 +923,7 @@ mod tests {
 
     #[test]
     fn known_message_rejects_unknown_enum_value() {
-        let bytes = br#"{"type":"trade","sid":1,"seq":1,"msg":{"trade_id":"t","market_ticker":"KXBTCPERP1","price":"1","count":"1","taker_side":"sideways","ts_ms":1}}"#;
+        let bytes = br#"{"type":"trade","sid":1,"seq":1,"msg":{"trade_id":"t","market_ticker":"KXBTCPERP1","price":"1","count":"1","taker_side":"sideways","is_block_trade":false,"ts_ms":1}}"#;
         let error = MarginDataMessage::from_bytes(bytes).unwrap_err();
         assert_eq!(error.parse_context(), Some("margin websocket message"));
     }
@@ -1041,7 +1106,7 @@ mod tests {
 
     #[test]
     fn sequenced_message_requires_sequence_number() {
-        let bytes = br#"{"type":"trade","sid":1,"msg":{"trade_id":"t","market_ticker":"KXBTCPERP1","price":"1","count":"1","taker_side":"bid","ts_ms":1}}"#;
+        let bytes = br#"{"type":"trade","sid":1,"msg":{"trade_id":"t","market_ticker":"KXBTCPERP1","price":"1","count":"1","taker_side":"bid","is_block_trade":false,"ts_ms":1}}"#;
         let error = MarginDataMessage::from_bytes(bytes).unwrap_err();
         assert_eq!(error.parse_context(), Some("margin websocket message"));
     }
@@ -1147,5 +1212,157 @@ mod tests {
         assert_eq!(e.id, Some(7));
         assert_eq!(e.msg.bid, None);
         assert_eq!(e.msg.ask, None);
+    }
+
+    /// Published perps AsyncAPI examples (2026-12 snapshot).
+    #[test]
+    fn published_lifecycle_examples_carry_pre_open_state() {
+        let deactivated = br#"{"type":"market_lifecycle_v2","sending_ts_ms":1792000000150,"sid":13,"seq":4,"msg":{"market_ticker":"KXBTCPERP","event_type":"deactivated","is_deactivated":true,"is_pre_open":false}}"#;
+        let pre_open = br#"{"type":"market_lifecycle_v2","sending_ts_ms":1792000840150,"sid":13,"seq":5,"msg":{"market_ticker":"KXNVDAPERP","event_type":"deactivated","is_deactivated":true,"is_pre_open":true,"pre_open":{"start_ts_ms":1792000840000,"end_ts_ms":1792000900000}}}"#;
+        let activated = br#"{"type":"market_lifecycle_v2","sending_ts_ms":1792000900150,"sid":13,"seq":6,"msg":{"market_ticker":"KXBTCPERP","event_type":"activated","is_deactivated":false,"is_pre_open":false}}"#;
+        let lifecycle = |bytes: &[u8]| match parse(bytes) {
+            MarginDataMessage::MarketLifecycleV2(e) => e,
+            other => panic!("expected lifecycle, got {other:?}"),
+        };
+        let e = lifecycle(deactivated);
+        assert_eq!((e.sid, e.seq), (13, Some(4)));
+        assert_eq!(e.msg.is_pre_open, Some(false));
+        assert_eq!(e.msg.pre_open, None);
+        let e = lifecycle(pre_open);
+        assert_eq!(e.msg.market_ticker, "KXNVDAPERP");
+        assert_eq!(
+            e.msg.event_type,
+            MarginMarketLifecycleEventType::Deactivated
+        );
+        assert!(e.msg.is_deactivated);
+        assert_eq!(e.msg.is_pre_open, Some(true));
+        assert_eq!(
+            e.msg.pre_open,
+            Some(MarginMarketPreOpen {
+                start_ts_ms: 1792000840000,
+                end_ts_ms: 1792000900000,
+            })
+        );
+        let e = lifecycle(activated);
+        assert_eq!(e.msg.event_type, MarginMarketLifecycleEventType::Activated);
+        assert_eq!(e.msg.is_pre_open, Some(false));
+
+        // Pre-open sessions are not live yet: frames without the new fields,
+        // or with a null session, must keep decoding.
+        let legacy = br#"{"type":"market_lifecycle_v2","sid":1,"seq":2,"msg":{"market_ticker":"T","event_type":"activated","is_deactivated":false}}"#;
+        let e = lifecycle(legacy);
+        assert_eq!(e.msg.is_pre_open, None);
+        assert_eq!(e.msg.pre_open, None);
+        let null_session = br#"{"type":"market_lifecycle_v2","sid":1,"seq":2,"msg":{"market_ticker":"T","event_type":"activated","is_deactivated":false,"is_pre_open":false,"pre_open":null}}"#;
+        assert_eq!(lifecycle(null_session).msg.pre_open, None);
+    }
+
+    #[test]
+    fn published_exchange_status_example_parses() {
+        let bytes = br#"{"type":"exchange_status","sending_ts_ms":1733047200123,"sid":3,"seq":1,"msg":{"trading_active":false,"ts_ms":1733047200000}}"#;
+        let parsed = parse(bytes);
+        assert_eq!(parsed.sending_ts_ms(), Some(1733047200123));
+        let MarginDataMessage::ExchangeStatus(e) = parsed else {
+            panic!("expected exchange status")
+        };
+        assert_eq!((e.sid, e.seq), (3, Some(1)));
+        assert_eq!(e.msg.trading_active, Some(false));
+        assert_eq!(e.msg.exchange_active, None);
+        assert_eq!(e.msg.ts_ms, 1733047200000);
+
+        let exchange = br#"{"type":"exchange_status","sid":3,"seq":2,"msg":{"exchange_active":true,"ts_ms":1}}"#;
+        let MarginDataMessage::ExchangeStatus(e) = parse(exchange) else {
+            panic!("expected exchange status")
+        };
+        assert_eq!(e.msg.exchange_active, Some(true));
+        assert_eq!(e.msg.trading_active, None);
+
+        // `seq` and `ts_ms` are required.
+        for frame in [
+            br#"{"type":"exchange_status","sid":3,"msg":{"trading_active":false,"ts_ms":1}}"#
+                .as_slice(),
+            br#"{"type":"exchange_status","sid":3,"seq":1,"msg":{"trading_active":false}}"#
+                .as_slice(),
+        ] {
+            assert!(MarginDataMessage::from_bytes(frame).is_err());
+        }
+        assert_eq!(
+            serde_json::to_value(crate::margin::ws::channel::MarginChannel::ExchangeStatus)
+                .unwrap(),
+            "exchange_status"
+        );
+    }
+
+    #[test]
+    fn subaccount_types_and_update_reasons_tolerate_new_values() {
+        for (wire, expected) in [
+            ("cross", MarginWsSubaccountType::Cross),
+            ("isolated", MarginWsSubaccountType::Isolated),
+            ("managed_isolated", MarginWsSubaccountType::ManagedIsolated),
+            ("swaps", MarginWsSubaccountType::Swaps),
+            ("some_future_type", MarginWsSubaccountType::Unknown),
+        ] {
+            let fill = format!(
+                r#"{{"type":"fill","sid":4,"msg":{{"trade_id":"t","order_id":"o","market_ticker":"KXBTCPERP","is_taker":true,"side":"ask","ts_ms":1,"price":"1","count":"1","fee_cost":"0","post_position":"1","subaccount":64,"subaccount_type":"{wire}","order_source":"user"}}}}"#
+            );
+            let MarginDataMessage::Fill(e) = parse(fill.as_bytes()) else {
+                panic!("expected fill")
+            };
+            assert_eq!(e.msg.subaccount, Some(64));
+            assert_eq!(e.msg.subaccount_type, Some(expected));
+
+            let order = format!(
+                r#"{{"type":"user_order","sid":5,"msg":{{"order_id":"o","user_id":"u","client_order_id":"c","ticker":"KXBTCPERP","side":"bid","price":"1","fill_count":"0","remaining_count":"1","created_ts_ms":1,"subaccount_number":64,"subaccount_type":"{wire}","order_source":"system"}}}}"#
+            );
+            let MarginDataMessage::UserOrder(e) = parse(order.as_bytes()) else {
+                panic!("expected user order")
+            };
+            assert_eq!(e.msg.subaccount_type, Some(expected));
+
+            let delta = format!(
+                r#"{{"type":"orderbook_delta","sid":1,"seq":2,"msg":{{"market_ticker":"KXBTCPERP","price":"1","delta":"-1","side":"bid","subaccount":64,"subaccount_type":"{wire}"}}}}"#
+            );
+            let MarginDataMessage::OrderbookDelta(e) = parse(delta.as_bytes()) else {
+                panic!("expected delta")
+            };
+            assert_eq!(e.msg.subaccount_type, Some(expected));
+        }
+
+        for (wire, expected) in [
+            (
+                "SettlementBoundsCancel",
+                MarginLastUpdateReason::SettlementBoundsCancel,
+            ),
+            ("ReduceOnlyCancel", MarginLastUpdateReason::ReduceOnlyCancel),
+            ("SomeFutureCancel", MarginLastUpdateReason::Unknown),
+        ] {
+            let delta = format!(
+                r#"{{"type":"orderbook_delta","sid":1,"seq":2,"msg":{{"market_ticker":"KXBTCPERP","price":"1","delta":"-1","side":"bid","last_update_reason":"{wire}"}}}}"#
+            );
+            let MarginDataMessage::OrderbookDelta(e) = parse(delta.as_bytes()) else {
+                panic!("expected delta")
+            };
+            assert_eq!(e.msg.last_update_reason, Some(expected));
+            assert_eq!(e.msg.subaccount_type, None);
+
+            let order = format!(
+                r#"{{"type":"user_order","sid":5,"msg":{{"order_id":"o","user_id":"u","client_order_id":"c","ticker":"KXBTCPERP","side":"bid","price":"1","fill_count":"0","remaining_count":"0","created_ts_ms":1,"last_update_reason":"{wire}","order_source":"user"}}}}"#
+            );
+            let MarginDataMessage::UserOrder(e) = parse(order.as_bytes()) else {
+                panic!("expected user order")
+            };
+            assert_eq!(e.msg.last_update_reason, Some(expected));
+        }
+    }
+
+    #[test]
+    fn trade_requires_and_surfaces_the_block_trade_flag() {
+        let bytes = br#"{"type":"trade","sid":3,"seq":42,"msg":{"trade_id":"t","market_ticker":"KXBTCPERP","price":"1","count":"1","taker_side":"ask","is_block_trade":true,"ts_ms":1}}"#;
+        let MarginDataMessage::Trade(e) = parse(bytes) else {
+            panic!("expected trade")
+        };
+        assert!(e.msg.is_block_trade);
+        let missing = br#"{"type":"trade","sid":3,"seq":42,"msg":{"trade_id":"t","market_ticker":"KXBTCPERP","price":"1","count":"1","taker_side":"ask","ts_ms":1}}"#;
+        assert!(MarginDataMessage::from_bytes(missing).is_err());
     }
 }

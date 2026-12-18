@@ -97,6 +97,7 @@ pub struct EventData {
     #[serde(default)]
     pub sub_title: Option<String>,
     #[serde(default)]
+    #[deprecated(note = "use the series-level category")]
     pub category: Option<String>,
     #[serde(default)]
     pub strike_date: Option<String>,
@@ -144,8 +145,10 @@ pub struct GetEventParams {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetEventResponse {
     pub event: EventData,
-    #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
-    pub markets: Vec<Market>,
+    /// Empty when `with_nested_markets=true`; read `event.markets` instead.
+    #[serde(default)]
+    #[deprecated(note = "use event.markets with with_nested_markets=true")]
+    pub markets: Option<Vec<Market>>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }
@@ -523,5 +526,24 @@ mod tests {
             event.product_metadata.unwrap()["market_details"],
             "arbitrary"
         );
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn deprecated_top_level_markets_and_omitted_strike_period_are_optional() {
+        let event = serde_json::json!({
+            "event_ticker": "E", "series_ticker": "S", "sub_title": "s", "title": "t",
+            "collateral_return_type": "", "mutually_exclusive": false,
+            "settlement_sources": null
+        });
+        let excluded: GetEventResponse =
+            serde_json::from_value(serde_json::json!({"event": event})).unwrap();
+        assert!(excluded.markets.is_none());
+        assert_eq!(excluded.event.strike_period, None);
+        assert_eq!(excluded.event.category, None);
+
+        let nested: GetEventResponse =
+            serde_json::from_value(serde_json::json!({"event": event, "markets": []})).unwrap();
+        assert_eq!(nested.markets.map(|markets| markets.len()), Some(0));
     }
 }

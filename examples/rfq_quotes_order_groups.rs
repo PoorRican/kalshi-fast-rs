@@ -4,6 +4,7 @@ use kalshi_fast::{
 };
 
 #[tokio::main]
+#[allow(deprecated)] // `target_cost_centi_cents: None` in the RFQ literal
 async fn main() -> anyhow::Result<()> {
     let key_id = std::env::var("KALSHI_KEY_ID")?;
     let private_key_path = std::env::var("KALSHI_PRIVATE_KEY_PATH")?;
@@ -62,6 +63,9 @@ async fn main() -> anyhow::Result<()> {
             rest_remainder: true,
             post_only: None,
             subaccount: None,
+            // Required (and must match the RFQ) only when the RFQ's
+            // `allowed_leg_misses` is above 0.
+            allowed_leg_misses: None,
         })
         .await?;
     println!("created quote_id={}", quote.id);

@@ -170,8 +170,10 @@ pub struct Market {
     #[serde(default)]
     pub market_type: Option<String>,
     #[serde(default)]
+    #[deprecated(note = "flagged deprecated in the Market schema; still returned")]
     pub title: Option<String>,
     #[serde(default)]
+    #[deprecated(note = "flagged deprecated in the Market schema; still returned")]
     pub subtitle: Option<String>,
     #[serde(default)]
     pub yes_sub_title: Option<String>,
@@ -198,8 +200,6 @@ pub struct Market {
     pub close_time: Option<String>,
     #[serde(default)]
     pub expected_expiration_time: Option<String>,
-    #[serde(default)]
-    pub expiration_time: Option<String>,
     #[serde(default)]
     pub latest_expiration_time: Option<String>,
     #[serde(default)]
@@ -259,13 +259,16 @@ pub struct Market {
     #[serde(default)]
     pub cap_strike: Option<f64>,
     #[serde(default)]
-    pub functional_strike: Option<String>,
-    #[serde(default)]
     pub custom_strike: Option<Map<String, Value>>,
     #[serde(default)]
     pub mve_collection_ticker: Option<String>,
     #[serde(default)]
     pub mve_selected_legs: Option<Vec<MveSelectedLeg>>,
+    /// Selected legs that may lose while a combo still pays Yes; `Some(0)`
+    /// is a standard combo. Present when `mve_collection_ticker` is set;
+    /// `None` on a combo means the rule is unknown, not standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub primary_participant_key: Option<String>,
     #[serde(default)]
@@ -949,5 +952,22 @@ mod tests {
         assert_eq!(candle.price.previous.as_deref(), Some("0.10001"));
         assert_eq!(candle.price.mean, None);
         assert_eq!(candle.volume, "1.2345");
+    }
+
+    #[test]
+    fn removed_market_fields_fall_through_and_leg_misses_are_optional() {
+        let market: Market = serde_json::from_value(json!({
+            "ticker": "KXMVE-M", "mve_collection_ticker": "KXMVE",
+            "allowed_leg_misses": 0,
+            "expiration_time": "2026-11-18T00:00:00Z", "functional_strike": ""
+        }))
+        .unwrap();
+        assert_eq!(market.allowed_leg_misses, Some(0));
+        // Removed upstream on 2026-11-19 / 2026-12-17: no longer modeled.
+        assert!(market.extra.contains_key("expiration_time"));
+        assert!(market.extra.contains_key("functional_strike"));
+
+        let single: Market = serde_json::from_value(json!({"ticker": "M"})).unwrap();
+        assert_eq!(single.allowed_leg_misses, None);
     }
 }

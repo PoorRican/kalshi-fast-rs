@@ -3,7 +3,8 @@
 ///   2. List active margin markets
 ///   3. Fetch balance and positions
 use kalshi_fast::{
-    GetMarginPositionsParams, KalshiAuth, KalshiEnvironment, KalshiRestClient, MarginMarketStatus,
+    GetMarginMarketsParams, GetMarginPositionsParams, KalshiAuth, KalshiEnvironment,
+    KalshiRestClient, MarginMarketStatus,
 };
 
 #[tokio::main]
@@ -21,7 +22,10 @@ async fn main() -> anyhow::Result<()> {
     println!("margin trading enabled: {enabled:#?}");
 
     let markets = client
-        .get_margin_markets(Some(MarginMarketStatus::Active))
+        .get_margin_markets(GetMarginMarketsParams {
+            status: Some(MarginMarketStatus::Active),
+            ..Default::default()
+        })
         .await?;
     println!("active margin markets: {markets:#?}");
 

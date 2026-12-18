@@ -74,11 +74,11 @@ pub struct Order {
     pub user_id: String,
     pub client_order_id: String,
     pub ticker: String,
-    /// Deprecated by the API; use `outcome_side` or `book_side`.
     #[serde(default)]
+    #[deprecated(note = "use outcome_side or book_side")]
     pub side: Option<YesNo>,
-    /// Deprecated by the API; use `outcome_side` or `book_side`.
     #[serde(default)]
+    #[deprecated(note = "use outcome_side or book_side")]
     pub action: Option<BuySell>,
     /// Normalized outcome side (yes | no).
     pub outcome_side: YesNo,
@@ -175,6 +175,30 @@ pub struct OrderGroup {
     pub is_auto_cancel_enabled: bool,
     #[serde(default)]
     pub exchange_index: Option<i32>,
+}
+
+/// How much one market's fills count toward order group limits.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    pub subaccount_number: u32,
+    /// Contracts added to a group's rolling total per contract matched
+    /// (0-10,000); 0 exempts the market.
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    /// 0-10,000. 1 restores the default and 0 exempts the market.
+    pub multiplier: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -552,6 +576,34 @@ impl KalshiRestClient {
             .await
     }
 
+    /// List the order group multipliers the caller has set. Markets left at
+    /// the default of 1 are not listed. `None` covers all subaccounts.
+    ///
+    /// **Requires auth.**
+    pub async fn get_order_group_multipliers(
+        &self,
+        subaccount: Option<u32>,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Set one market's order group multiplier for a subaccount. Applies to
+    /// later fills only and is cleared when the market settles.
+    ///
+    /// **Requires auth.**
+    pub async fn update_order_group_multiplier(
+        &self,
+        params: SubaccountQueryParams,
+        body: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        self.send(Method::PUT, &path, Some(&params), Some(&body), true)
+            .await
+    }
+
     // --- V2 event-order endpoints ---
 
     /// Place a new order via the V2 event-order endpoint.
@@ -783,5 +835,32 @@ mod tests {
         assert_eq!(group.orders, ["order-1", "order-2"]);
         assert_eq!(group.contracts_limit_fp.as_deref(), Some("100.00"));
         assert_eq!(group.exchange_index, Some(2));
+    }
+
+    #[test]
+    fn order_group_multiplier_shapes_follow_required_sets() {
+        let response: GetOrderGroupMultipliersResponse = serde_json::from_value(json!({
+            "order_group_multipliers": [{
+                "market_ticker": "MARKET", "subaccount_number": 0, "multiplier": 0,
+                "exchange_index": 1, "last_updated_ts": "2026-12-11T00:00:00Z"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(response.order_group_multipliers[0].multiplier, 0);
+        assert!(
+            serde_json::from_value::<OrderGroupMultiplier>(json!({
+                "market_ticker": "MARKET", "subaccount_number": 0, "multiplier": 1,
+                "exchange_index": 0
+            }))
+            .is_err()
+        );
+        let body = UpdateOrderGroupMultiplierRequest {
+            market_ticker: "MARKET".into(),
+            multiplier: 10_000,
+        };
+        assert_eq!(
+            serde_json::to_value(body).unwrap(),
+            json!({"market_ticker": "MARKET", "multiplier": 10000})
+        );
     }
 }

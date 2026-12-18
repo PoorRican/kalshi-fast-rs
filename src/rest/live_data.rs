@@ -23,6 +23,11 @@ pub struct GetIncentiveProgramsParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub incentive_description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub series_ticker: Option<String>,
+    /// A perpetual's incentives belong to no event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_ticker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
@@ -41,6 +46,11 @@ pub struct IncentiveProgram {
     pub id: String,
     pub market_id: Option<String>,
     pub market_ticker: Option<String>,
+    #[serde(default)]
+    pub series_ticker: Option<String>,
+    /// Empty for a perpetual.
+    #[serde(default)]
+    pub event_ticker: Option<String>,
     pub incentive_type: String,
     pub incentive_description: String,
     pub start_date: String,
@@ -55,6 +65,75 @@ pub struct IncentiveProgram {
     pub max_reward_per_account: Option<i64>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// A recurring incentive schedule: what each market of a series (or of one
+/// event) can expect to earn per window.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct IncentiveSchedule {
+    pub series_ticker: String,
+    pub series_title: String,
+    pub series_category: String,
+    /// Empty when the schedule covers the whole series.
+    pub event_ticker: String,
+    /// Empty when the schedule covers the whole series.
+    pub event_title: String,
+    pub incentive_type: String,
+    pub source: String,
+    /// Per-market reward per window, in centi-cents.
+    pub reward: i64,
+    /// 0 rewards each market once, up to its close.
+    pub window_days: i32,
+    #[serde(default)]
+    pub discount_factor_bps: Option<i32>,
+    #[serde(default)]
+    pub target_size_fp: Option<FixedPointCount>,
+    /// Exclusive end; `None` when the schedule has no end.
+    #[serde(default)]
+    pub ends: Option<String>,
+    pub description: String,
+    /// True when the terms are promised to every covered market, including
+    /// markets listed later; otherwise the schedule is only anticipated.
+    pub all_markets: bool,
+    pub posted_ts: String,
+    pub updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetIncentiveSchedulesResponse {
+    pub schedules: Vec<IncentiveSchedule>,
+}
+
+/// A Designated Liquidity Provider program whose round is taking bids.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DlpBiddingProgram {
+    pub id: String,
+    pub category: String,
+    pub title: String,
+    pub series_tickers: Vec<String>,
+    pub period_start: String,
+    pub period_end: String,
+    pub target_dlps: i32,
+    pub closes_ts: String,
+}
+
+/// A DLP program whose providers are selected and whose incentive period
+/// has not ended.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DlpIncentivizedProgram {
+    pub id: String,
+    pub category: String,
+    pub title: String,
+    pub series_tickers: Vec<String>,
+    pub period_start: String,
+    pub period_end: String,
+    pub selected_dlps: i32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetDlpProgramsResponse {
+    pub bidding_periods: Vec<DlpBiddingProgram>,
+    pub incentivized_series: Vec<DlpIncentivizedProgram>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -257,6 +336,34 @@ impl KalshiRestClient {
             Method::GET,
             &path,
             Some(&params),
+            Option::<&()>::None,
+            false,
+        )
+        .await
+    }
+
+    /// List recurring incentive schedules that have not ended. Public.
+    pub async fn get_incentive_schedules(
+        &self,
+    ) -> Result<GetIncentiveSchedulesResponse, KalshiError> {
+        let path = Self::full_path("/incentive_schedules");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            false,
+        )
+        .await
+    }
+
+    /// List Designated Liquidity Provider programs. Public.
+    pub async fn get_dlp_programs(&self) -> Result<GetDlpProgramsResponse, KalshiError> {
+        let path = Self::full_path("/dlp_programs");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
             Option::<&()>::None,
             false,
         )
@@ -538,5 +645,52 @@ mod tests {
         assert_eq!(program.market_ticker, None);
         assert_eq!(program.target_size_fp, None);
         assert_eq!(program.max_reward_per_account, Some(12345));
+    }
+
+    #[test]
+    fn incentive_schedule_and_dlp_listings_follow_required_sets() {
+        let response: GetIncentiveSchedulesResponse = serde_json::from_str(
+            r#"{"schedules": [{
+                "series_ticker": "KXS", "series_title": "S", "series_category": "Crypto",
+                "event_ticker": "", "event_title": "",
+                "incentive_type": "liquidity", "source": "job",
+                "reward": 500000, "window_days": 0, "ends": null,
+                "description": "d", "all_markets": false,
+                "posted_ts": "2026-11-19T00:00:00Z", "updated_ts": "2026-11-19T00:00:00Z"
+            }]}"#,
+        )
+        .unwrap();
+        let schedule = &response.schedules[0];
+        assert_eq!(schedule.ends, None);
+        assert_eq!(schedule.target_size_fp, None);
+        assert!(!schedule.all_markets);
+
+        let programs: GetDlpProgramsResponse = serde_json::from_str(
+            r#"{
+                "bidding_periods": [{
+                    "id": "b", "category": "Sports", "title": "t", "series_tickers": ["KXA"],
+                    "period_start": "2027-01-01T00:00:00Z", "period_end": "2027-02-01T00:00:00Z",
+                    "target_dlps": 3, "closes_ts": "2026-12-20T00:00:00Z"
+                }],
+                "incentivized_series": [{
+                    "id": "i", "category": "Sports", "title": "t", "series_tickers": [],
+                    "period_start": "2026-12-01T00:00:00Z", "period_end": "2027-01-01T00:00:00Z",
+                    "selected_dlps": 2
+                }]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(programs.bidding_periods[0].target_dlps, 3);
+        assert_eq!(programs.incentivized_series[0].selected_dlps, 2);
+
+        let params = GetIncentiveProgramsParams {
+            series_ticker: Some("KXS".into()),
+            event_ticker: Some("KXS-E".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&params).unwrap(),
+            r#"{"series_ticker":"KXS","event_ticker":"KXS-E"}"#
+        );
     }
 }

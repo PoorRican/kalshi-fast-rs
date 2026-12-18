@@ -3,8 +3,12 @@
 ## Spec Notes
 - Spec notes: `docs/spec-parity.md`
 
-The unreleased `0.11.0` refresh is source-breaking (deprecated `no_sub_title` and
-Perps `exchange_index` are now optional and `#[deprecated]`) on top of the `0.10.0` cutover. The
+The unreleased `0.12.0` refresh is source-breaking: fields Kalshi deprecated in
+favor of fixed-point dollar strings (`portfolio_value`, `total_resting_order_value`,
+settlement `revenue`), the legacy multivariate-collection flags and the top-level
+`GetEventResponse::markets` are now `Option` and `#[deprecated]`; `Market::expiration_time`
+and `functional_strike` are removed; and several Perps shapes changed. See the
+`Breaking` section of the changelog for the full list and replacements. The
 compatibility tuple in [`CHANGELOG.md`](../CHANGELOG.md) records the exact
 published Predictions and perps specifications, rather than treating the crate
 version or unchanged AsyncAPI version as a freshness signal.

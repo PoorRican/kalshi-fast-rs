@@ -296,6 +296,12 @@ impl WsLowLevelClient<super::protocol::EventContractProtocol> {
         }
 
         validate_subscription(&params)?;
+        if params.match_ids.is_some() {
+            return Err(KalshiError::InvalidParams(
+                "subscribe: the low-level client cannot seed match_ids; send subscribe_matches with update_subscription_v2 after the acknowledgement"
+                    .to_string(),
+            ));
+        }
 
         let id = self.next_id;
         self.next_id += 1;

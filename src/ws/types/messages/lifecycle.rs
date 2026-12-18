@@ -2,7 +2,11 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 
-/// Market lifecycle message (type: "market_lifecycle_v2")
+/// Market lifecycle message (type: "market_lifecycle_v2").
+///
+/// The `multivariate_market_lifecycle` and `cover_market_lifecycle` frames
+/// carry subsets of the same payload and reuse this type; cover markets never
+/// include `additional_metadata`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WsMarketLifecycleV2 {
     pub market_ticker: String,
@@ -23,6 +27,9 @@ pub struct WsMarketLifecycleV2 {
     pub settled_ts: Option<i64>,
     #[serde(default)]
     pub is_deactivated: Option<bool>,
+    /// Raw price level structure (`linear_cent`, `deci_cent`,
+    /// `banded_centi_cent`, ...). An empty string is the published marker for
+    /// an unknown structure, so the value stays a string.
     #[serde(default)]
     pub price_level_structure: Option<String>,
     #[serde(default)]
@@ -101,6 +108,7 @@ pub struct WsEventLifecycle {
     pub exchange_index: i32,
     pub title: String,
     pub subtitle: String,
+    /// `MECNET`, `DIRECNET`, or empty when the event has no collateral return scheme.
     pub collateral_return_type: String,
     pub series_ticker: String,
     #[serde(default)]
@@ -338,8 +346,9 @@ impl<'a> WsLifecyclePriceRangeRef<'a> {
 ///
 /// Delivered on the `market_lifecycle_v2` channel when an event's fee override
 /// is set or cleared. Both override fields are `null` when the override is
-/// cleared. `fee_type_override` is kept as a raw string (values include
-/// `quadratic`, `quadratic_with_maker_fees`, `flat`) so unknown variants are
+/// cleared. `fee_type_override` is kept as a raw string (published values:
+/// `quadratic`, `quadratic_with_maker_fees`, `quadratic_with_combo_maker_fees`,
+/// `flat`, `margin_market_maker_program_fees`) so unknown variants are
 /// preserved losslessly for fee math.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WsEventFeeUpdate {
@@ -367,6 +376,68 @@ impl<'a> WsEventFeeUpdateRef<'a> {
             event_ticker: self.event_ticker.into_owned(),
             fee_type_override: self.fee_type_override.map(Cow::into_owned),
             fee_multiplier_override: self.fee_multiplier_override,
+        }
+    }
+}
+
+/// Milestone update message (type: "milestone_updated").
+///
+/// Delivered on the `market_lifecycle_v2` channel when a public field on an
+/// existing milestone changes; timestamp-only updates are skipped.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdated {
+    /// ID used by Get Milestone.
+    pub milestone_id: String,
+    /// The milestone's `last_updated_ts` at this update, in Unix microseconds.
+    pub last_updated_ts_us: i64,
+    /// The complete public milestone object at this revision. The AsyncAPI
+    /// publishes it as an untyped object, so it is kept as raw JSON.
+    pub milestone: Map<String, Value>,
+}
+
+/// Borrowed version of [`WsMilestoneUpdated`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdatedRef<'a> {
+    #[serde(borrow)]
+    pub milestone_id: Cow<'a, str>,
+    pub last_updated_ts_us: i64,
+    pub milestone: Map<String, Value>,
+}
+
+impl<'a> WsMilestoneUpdatedRef<'a> {
+    pub fn into_owned(self) -> WsMilestoneUpdated {
+        WsMilestoneUpdated {
+            milestone_id: self.milestone_id.into_owned(),
+            last_updated_ts_us: self.last_updated_ts_us,
+            milestone: self.milestone,
+        }
+    }
+}
+
+/// Event finalization message (type: "event_finalized").
+///
+/// Delivered on the `market_lifecycle_v2` channel once every market in an
+/// event has settled. Multivariate and cover events are not included.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalized {
+    pub event_ticker: String,
+    /// Unix seconds at which the event's last market settled.
+    pub finalized_ts: i64,
+}
+
+/// Borrowed version of [`WsEventFinalized`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalizedRef<'a> {
+    #[serde(borrow)]
+    pub event_ticker: Cow<'a, str>,
+    pub finalized_ts: i64,
+}
+
+impl<'a> WsEventFinalizedRef<'a> {
+    pub fn into_owned(self) -> WsEventFinalized {
+        WsEventFinalized {
+            event_ticker: self.event_ticker.into_owned(),
+            finalized_ts: self.finalized_ts,
         }
     }
 }

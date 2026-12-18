@@ -8,7 +8,7 @@ use crate::ws::low_level::WsLowLevelClient;
 use crate::ws::protocol::{Channel, EventContractProtocol, WsProtocol};
 use crate::ws::reader::reader_loop;
 use crate::ws::reconnect::WsReconnectConfig;
-use crate::ws::subscription::SubscriptionTracker;
+use crate::ws::subscription::{SubscriptionTracker, follow_up_frame};
 use crate::ws::types::{
     WsListSubscriptionsCmd, WsMessageV2, WsSubscribeCmd, WsSubscriptionParamsV2, WsUnsubscribeCmd,
     WsUnsubscribeParamsV2, WsUpdateSubscriptionCmd, WsUpdateSubscriptionParamsV2,
@@ -288,7 +288,16 @@ impl<P: WsProtocol> GenericWsClient<P> {
             Ok(bytes) => match P::parse_message(&bytes) {
                 Ok(msg) => {
                     if let Some(action) = P::control_action(&msg) {
-                        self.tracker.lock().await.handle_control_action(action);
+                        let follow_up = self.tracker.lock().await.handle_control_action(action);
+                        if let Some(frame) = follow_up_frame::<P>(follow_up)?
+                            && let Some(client) = self.client.as_mut()
+                        {
+                            // The acknowledgement is still delivered. A failed
+                            // send leaves the follow-up recorded, the next read
+                            // reports the broken transport, and the reconnect
+                            // replay restores the selection.
+                            let _ = client.send_raw(frame).await;
+                        }
                     }
                     Ok(WsEvent::Message(msg))
                 }
@@ -651,6 +660,7 @@ mod tests {
                 send_initial_snapshot: None,
                 index_ids: None,
                 underlying_tickers: None,
+                match_ids: None,
             })
             .await
             .expect("update");
@@ -770,6 +780,7 @@ mod tests {
                 send_initial_snapshot: None,
                 index_ids: None,
                 underlying_tickers: None,
+                match_ids: None,
             })
             .await
             .expect("update after reconnect");
@@ -921,6 +932,7 @@ mod tests {
                 send_initial_snapshot: None,
                 index_ids: None,
                 underlying_tickers: None,
+                match_ids: None,
             })
             .await
             .expect("update");
@@ -940,6 +952,212 @@ mod tests {
             client.next_event().await.expect("second reconnect"),
             WsEvent::Reconnected { .. }
         ));
+        server.await.expect("server");
+    }
+
+    /// `subscribe` has no match filter, so the client applies the selection
+    /// with `subscribe_matches` once the SID is known, and again after replay.
+    async fn ebattle_selection_follows_ack_and_replay(background: bool) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let (close_initial, initial_closed) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            type Socket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+            async fn command(ws: &mut Socket) -> serde_json::Value {
+                let frame = ws
+                    .next()
+                    .await
+                    .expect("command frame")
+                    .expect("valid frame");
+                let Message::Text(text) = frame else {
+                    panic!("expected text command")
+                };
+                serde_json::from_str(&text).expect("command JSON")
+            }
+            async fn send(ws: &mut Socket, value: serde_json::Value) {
+                ws.send(Message::Text(value.to_string()))
+                    .await
+                    .expect("send frame");
+            }
+            /// Serve one subscribe and its follow-up; returns the command ids.
+            async fn serve(ws: &mut Socket, sid: u64, match_ids: serde_json::Value) -> [u64; 2] {
+                let subscribe = command(ws).await;
+                assert_eq!(subscribe["cmd"], "subscribe");
+                assert_eq!(
+                    subscribe["params"],
+                    json!({"channels": ["ebattle_scores"]}),
+                    "match_ids must not ride the subscribe command"
+                );
+                let subscribe_id = subscribe["id"].as_u64().expect("subscribe id");
+                send(
+                    ws,
+                    json!({
+                        "type": "subscribed", "id": subscribe_id,
+                        "msg": {"sid": sid, "channel": "ebattle_scores"}
+                    }),
+                )
+                .await;
+                let follow_up = command(ws).await;
+                assert_eq!(follow_up["cmd"], "update_subscription");
+                assert_eq!(
+                    follow_up["params"],
+                    json!({"sid": sid, "action": "subscribe_matches", "match_ids": match_ids})
+                );
+                let follow_up_id = follow_up["id"].as_u64().expect("follow-up id");
+                send(
+                    ws,
+                    json!({
+                        "type": "ok", "id": follow_up_id, "sid": sid, "seq": 1,
+                        "msg": {"match_ids": match_ids}
+                    }),
+                )
+                .await;
+                [subscribe_id, follow_up_id]
+            }
+
+            let (stream, _) = listener.accept().await.expect("initial connection");
+            let mut ws = accept_async(stream).await.expect("initial handshake");
+            let mut ids = serve(&mut ws, 30, json!(["m-1"])).await.to_vec();
+            // Left unacknowledged: replay must still carry the latest intent.
+            let update = command(&mut ws).await;
+            assert_eq!(update["params"]["match_ids"], json!(["m-2"]));
+            ids.push(update["id"].as_u64().expect("update id"));
+            initial_closed.await.expect("client ready for close");
+            ws.close(None).await.expect("close initial");
+
+            let (stream, _) = listener.accept().await.expect("reconnect");
+            let mut ws = accept_async(stream).await.expect("reconnect handshake");
+            ids.extend(serve(&mut ws, 31, json!(["m-1", "m-2"])).await);
+            let unique: std::collections::HashSet<_> = ids.iter().copied().collect();
+            assert_eq!(unique.len(), ids.len(), "duplicate command ID in {ids:?}");
+            // Keep the socket open until the client has read the last frame.
+            let _ = ws.next().await;
+        });
+
+        let config = WsReconnectConfig {
+            max_retries: Some(2),
+            base_delay: Duration::ZERO,
+            max_delay: Duration::ZERO,
+            jitter: 0.0,
+            ..Default::default()
+        };
+        let mut client =
+            KalshiWsClient::connect_authenticated(test_env(addr), load_test_auth(), config)
+                .await
+                .expect("connect");
+        if background {
+            client
+                .start_reader(WsReaderConfig::default())
+                .await
+                .expect("start reader");
+        }
+        client
+            .subscribe_v2(WsSubscriptionParamsV2 {
+                channels: vec![WsChannelV2::EbattleScores],
+                match_ids: Some(vec!["m-1".into()]),
+                ..Default::default()
+            })
+            .await
+            .expect("subscribe");
+        async fn expect_ack_then_filter(client: &mut KalshiWsClient, sid: u64, expected: &[&str]) {
+            assert!(matches!(
+                client.next_event().await.expect("subscribe ACK"),
+                WsEvent::Message(WsMessageV2::Subscribed {
+                    sid: Some(acked),
+                    channel: Some(WsChannelV2::EbattleScores),
+                    ..
+                }) if acked == sid
+            ));
+            match client.next_event().await.expect("follow-up ACK") {
+                WsEvent::Message(WsMessageV2::Ok { msg: Some(msg), .. }) => {
+                    assert_eq!(msg.match_ids.as_deref().unwrap(), expected);
+                }
+                other => panic!("expected match filter acknowledgement, got {other:?}"),
+            }
+        }
+        expect_ack_then_filter(&mut client, 30, &["m-1"]).await;
+        client
+            .update_subscription_v2(WsUpdateSubscriptionParamsV2 {
+                action: WsUpdateAction::SubscribeMatches,
+                sid: Some(30),
+                sids: None,
+                market_ticker: None,
+                market_tickers: None,
+                market_id: None,
+                market_ids: None,
+                send_initial_snapshot: None,
+                index_ids: None,
+                underlying_tickers: None,
+                match_ids: Some(vec!["m-2".into()]),
+            })
+            .await
+            .expect("add match");
+        close_initial.send(()).expect("allow initial close");
+        assert!(matches!(
+            client.next_event().await.expect("reconnect"),
+            WsEvent::Reconnected { .. }
+        ));
+        expect_ack_then_filter(&mut client, 31, &["m-1", "m-2"]).await;
+        let replay = client.tracker.lock().await.prepare_resubscribe();
+        assert_eq!(replay.len(), 1);
+        assert_eq!(replay[0].channels, [WsChannelV2::EbattleScores]);
+        assert_eq!(
+            replay[0].match_ids,
+            Some(vec!["m-1".to_string(), "m-2".to_string()])
+        );
+        client.close().await.expect("close");
+        server.await.expect("server");
+    }
+
+    #[tokio::test]
+    async fn direct_ebattle_selection_follows_ack_and_replay() {
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            ebattle_selection_follows_ack_and_replay(false),
+        )
+        .await
+        .expect("test timed out");
+    }
+
+    #[tokio::test]
+    async fn background_ebattle_selection_follows_ack_and_replay() {
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            ebattle_selection_follows_ack_and_replay(true),
+        )
+        .await
+        .expect("test timed out");
+    }
+
+    #[tokio::test]
+    async fn low_level_client_rejects_a_match_seed_it_cannot_apply() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let mut ws = accept_async(stream).await.expect("handshake");
+            assert!(
+                ws.next()
+                    .await
+                    .is_none_or(|frame| !matches!(frame, Ok(Message::Text(_))))
+            );
+        });
+        let mut client = WsLowLevelClient::<EventContractProtocol>::connect_authenticated(
+            test_env(addr),
+            load_test_auth(),
+        )
+        .await
+        .expect("connect");
+        let error = client
+            .subscribe_v2(WsSubscriptionParamsV2 {
+                channels: vec![WsChannelV2::EbattleScores],
+                match_ids: Some(vec!["all".into()]),
+                ..Default::default()
+            })
+            .await
+            .expect_err("match seed rejected");
+        assert!(matches!(error, KalshiError::InvalidParams(_)));
+        client.close().await.expect("close");
         server.await.expect("server");
     }
 
