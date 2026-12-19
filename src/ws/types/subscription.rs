@@ -119,6 +119,11 @@ pub struct WsUpdateSubscriptionParamsV2 {
     pub index_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub underlying_tickers: Option<Vec<String>>,
+    /// eBattle match IDs (Kalshi milestone IDs) to add or remove. Required
+    /// for `subscribe_matches` / `unsubscribe_matches`; use `["all"]` to
+    /// select every match.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_ids: Option<Vec<String>>,
 }
 
 impl WsUpdateSubscriptionParamsV2 {
@@ -149,6 +154,13 @@ pub enum WsUpdateAction {
     UnsubscribeUnderlyings,
     /// List recently observed Pyth underlyings without modifying the subscription.
     UnderlyingList,
+    /// Add eBattle matches to an `ebattle_scores` subscription.
+    SubscribeMatches,
+    /// Remove eBattle matches from an `ebattle_scores` subscription.
+    UnsubscribeMatches,
+    /// List match IDs seen within the past two hours without modifying the
+    /// subscription. This is not a complete fixture catalog.
+    Matchlist,
 }
 
 impl WsUpdateAction {
@@ -167,6 +179,14 @@ impl WsUpdateAction {
         matches!(
             self,
             Self::SubscribeUnderlyings | Self::UnsubscribeUnderlyings | Self::UnderlyingList
+        )
+    }
+
+    /// Whether this action operates on eBattle match IDs.
+    pub fn is_match_action(self) -> bool {
+        matches!(
+            self,
+            Self::SubscribeMatches | Self::UnsubscribeMatches | Self::Matchlist
         )
     }
 }
@@ -210,6 +230,37 @@ pub(crate) fn validate_update(params: &WsUpdateSubscriptionParamsV2) -> Result<(
         .underlying_tickers
         .as_ref()
         .is_some_and(|v| !v.is_empty());
+
+    if params.action.is_match_action() {
+        if params.market_ticker.is_some()
+            || params.market_tickers.is_some()
+            || params.market_id.is_some()
+            || params.market_ids.is_some()
+            || params.index_ids.is_some()
+            || params.underlying_tickers.is_some()
+        {
+            return Err(KalshiError::InvalidParams(
+                "update_subscription: match actions only support match_ids".to_string(),
+            ));
+        }
+        let has_matches = params.match_ids.as_ref().is_some_and(|v| !v.is_empty());
+        if params.action == WsUpdateAction::Matchlist {
+            if params.match_ids.is_some() {
+                return Err(KalshiError::InvalidParams(
+                    "update_subscription: matchlist does not take match_ids".to_string(),
+                ));
+            }
+        } else if !has_matches {
+            return Err(KalshiError::InvalidParams(
+                "update_subscription: subscribe_matches/unsubscribe_matches require match_ids"
+                    .to_string(),
+            ));
+        }
+    } else if params.match_ids.is_some() {
+        return Err(KalshiError::InvalidParams(
+            "update_subscription: match_ids requires a match action".to_string(),
+        ));
+    }
 
     if params.action.is_underlying_action() {
         if params.market_ticker.is_some()
@@ -517,6 +568,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&both).is_err());
 
@@ -531,6 +583,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&multi).is_err());
 
@@ -545,6 +598,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&valid).is_ok());
     }
@@ -562,6 +616,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_err());
     }
@@ -579,6 +634,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_err());
     }
@@ -596,6 +652,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_ok());
     }
@@ -613,6 +670,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&missing).is_err());
 
@@ -627,6 +685,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&ok).is_ok());
     }
@@ -644,6 +703,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_ok());
     }
@@ -661,6 +721,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_err());
     }
@@ -678,6 +739,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_err());
     }
@@ -746,5 +808,48 @@ mod tests {
         params.update_interval_ms = None;
         params.user_filter = Some("other".into());
         assert!(validate_subscription(&params).is_err());
+    }
+
+    #[test]
+    fn match_actions_enforce_documented_target_combinations() {
+        let update = |action, match_ids: Option<Vec<&str>>| WsUpdateSubscriptionParamsV2 {
+            action,
+            sid: Some(1),
+            sids: None,
+            market_ticker: None,
+            market_tickers: None,
+            market_id: None,
+            market_ids: None,
+            send_initial_snapshot: None,
+            index_ids: None,
+            underlying_tickers: None,
+            match_ids: match_ids.map(|ids| ids.into_iter().map(String::from).collect()),
+        };
+        let subscribe = update(WsUpdateAction::SubscribeMatches, Some(vec!["all"]));
+        assert!(validate_update(&subscribe).is_ok());
+        assert_eq!(
+            serde_json::to_value(&subscribe).unwrap(),
+            serde_json::json!({"action": "subscribe_matches", "sid": 1, "match_ids": ["all"]})
+        );
+        assert!(validate_update(&update(WsUpdateAction::UnsubscribeMatches, None)).is_err());
+        assert!(validate_update(&update(WsUpdateAction::SubscribeMatches, Some(vec![]))).is_err());
+        assert!(validate_update(&update(WsUpdateAction::Matchlist, None)).is_ok());
+        assert!(validate_update(&update(WsUpdateAction::Matchlist, Some(vec!["m"]))).is_err());
+        assert!(validate_update(&update(WsUpdateAction::AddMarkets, Some(vec!["m"]))).is_err());
+
+        let mut mixed = update(WsUpdateAction::SubscribeMatches, Some(vec!["m"]));
+        mixed.market_tickers = Some(vec!["T".into()]);
+        assert!(validate_update(&mixed).is_err());
+
+        assert_eq!(
+            serde_json::to_value(WsChannelV2::EbattleScores).unwrap(),
+            "ebattle_scores"
+        );
+        assert_eq!(
+            serde_json::to_value(WsChannelV2::CoverMarketLifecycle).unwrap(),
+            "cover_market_lifecycle"
+        );
+        assert!(WsChannelV2::EbattleScores.is_private());
+        assert!(!WsChannelV2::CoverMarketLifecycle.is_private());
     }
 }

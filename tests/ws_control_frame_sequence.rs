@@ -300,8 +300,28 @@ fn published_feed_and_batch_events_dispatch_in_all_decode_paths() {
             r#"{"underlying_tickers":["Metal.XAU/USD"]}"#,
         ),
         (
+            "event_finalized",
+            r#"{"event_ticker":"KXHIGHNY-26DEC10","finalized_ts":1765400000}"#,
+        ),
+        (
+            "milestone_updated",
+            r#"{"milestone_id":"ms-1","last_updated_ts_us":1765400000000000,"milestone":{"id":"ms-1","type":"basketball_game","title":"A at B","related_event_tickers":["EVT-1"]}}"#,
+        ),
+        (
+            "cover_market_lifecycle",
+            r#"{"market_ticker":"KXRFQRAINHOURS-26NOV2404Z-4H-40785N73965W-T1","event_type":"created","exchange_index":0,"open_ts":1765400000,"close_ts":1765403600,"price_level_structure":"linear_cent"}"#,
+        ),
+        (
+            "ebattle_scores",
+            r#"{"event_id":"e-1","match_id":"ms-1","received_at":101,"data":"{\"game\":\"esoccer\",\"live_data_delayed\":false}"}"#,
+        ),
+        (
+            "ebattle_scores_matchlist",
+            r#"{"match_ids":["ms-1","ms-2"]}"#,
+        ),
+        (
             "rfq_batch_created",
-            r#"{"id":"batch","creator_id":"creator","created_ts":"2024-12-01T10:00:00Z","legs":[],"rfqs":[]}"#,
+            r#"{"id":"batch","creator_id":"creator","created_ts":"2024-12-01T10:00:00Z","allowed_leg_misses":1,"legs":[],"rfqs":[]}"#,
         ),
         (
             "rfq_batch_deleted",
@@ -340,6 +360,29 @@ fn published_feed_and_batch_events_dispatch_in_all_decode_paths() {
             WsMessageV2::Data(WsDataMessageV2::PythValue { .. }) => "pyth_value",
             WsMessageV2::Data(WsDataMessageV2::PythValueUnderlyingList { .. }) => {
                 "pyth_value_underlying_list"
+            }
+            WsMessageV2::Data(WsDataMessageV2::EventFinalized { msg, .. }) => {
+                assert_eq!(msg.finalized_ts, 1_765_400_000);
+                "event_finalized"
+            }
+            WsMessageV2::Data(WsDataMessageV2::MilestoneUpdated { msg, .. }) => {
+                assert_eq!(msg.milestone.title.as_deref(), Some("A at B"));
+                assert_eq!(msg.last_updated_ts_us, 1_765_400_000_000_000);
+                "milestone_updated"
+            }
+            WsMessageV2::Data(WsDataMessageV2::CoverMarketLifecycle { msg, .. }) => {
+                assert!(msg.market_ticker.starts_with("KXRFQ"));
+                assert!(msg.additional_metadata.is_none());
+                "cover_market_lifecycle"
+            }
+            WsMessageV2::Data(WsDataMessageV2::EbattleScores { msg, .. }) => {
+                assert_eq!(msg.match_id, "ms-1");
+                assert!(msg.data.contains("live_data_delayed"));
+                "ebattle_scores"
+            }
+            WsMessageV2::Data(WsDataMessageV2::EbattleScoresMatchlist { msg, .. }) => {
+                assert_eq!(msg.match_ids, ["ms-1", "ms-2"]);
+                "ebattle_scores_matchlist"
             }
             WsMessageV2::Data(WsDataMessageV2::Communications { msg, .. }) => match msg {
                 WsCommunications::RfqBatchCreated(_) => "rfq_batch_created",
@@ -429,9 +472,30 @@ fn malformed_published_events_are_errors_not_unknown_messages() {
     for frame in [
         br#"{"type":"pyth_value","sid":1,"msg":{}}"#.as_slice(),
         br#"{"type":"rfq_batch_deleted","sid":1,"msg":{}}"#.as_slice(),
+        br#"{"type":"event_finalized","sid":1,"msg":{"event_ticker":"E"}}"#.as_slice(),
+        br#"{"type":"milestone_updated","sid":1,"msg":{"milestone_id":"m"}}"#.as_slice(),
+        br#"{"type":"ebattle_scores","sid":1,"msg":{"match_id":"m"}}"#.as_slice(),
     ] {
         assert!(WsMessageV2::from_bytes(frame).is_err());
         assert!(WsMessageRef::from_bytes(frame).is_err());
+    }
+}
+
+#[test]
+fn ebattle_match_filter_acknowledgement_decodes_in_both_paths() {
+    let frame = br#"{"type":"ok","id":2,"sid":1,"seq":4,"msg":{"match_ids":["all"]}}"#;
+    match WsMessageV2::from_bytes(frame).unwrap() {
+        WsMessageV2::Ok { msg: Some(msg), .. } => {
+            assert_eq!(msg.match_ids.as_deref(), Some(&["all".to_string()][..]));
+            assert!(msg.market_tickers.is_none());
+        }
+        other => panic!("expected filters, got {other:?}"),
+    }
+    match WsMessageRef::from_bytes(frame).unwrap() {
+        WsMessageRef::Ok { msg: Some(msg), .. } => {
+            assert_eq!(msg.match_ids.unwrap()[0], "all");
+        }
+        other => panic!("expected filters, got {other:?}"),
     }
 }
 

@@ -264,6 +264,11 @@ impl WsProtocol for EventContractProtocol {
             crate::ws::types::WsUpdateAction::GetSnapshot
                 | crate::ws::types::WsUpdateAction::Indexlist
                 | crate::ws::types::WsUpdateAction::UnderlyingList
+                // `subscribe` takes no match IDs, so an eBattle selection
+                // cannot be folded into replayable subscribe parameters.
+                | crate::ws::types::WsUpdateAction::SubscribeMatches
+                | crate::ws::types::WsUpdateAction::UnsubscribeMatches
+                | crate::ws::types::WsUpdateAction::Matchlist
         )
     }
 

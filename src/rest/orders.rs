@@ -177,6 +177,43 @@ pub struct OrderGroup {
     pub exchange_index: Option<i32>,
 }
 
+/// How much each contract filled in a market counts toward its order
+/// group's rolling 15-second total. Prediction markets only.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    /// 0 = primary account, 1–63 = subaccount.
+    pub subaccount_number: u32,
+    /// 0 to 10,000. 0 exempts the market; markets without one count 1.
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+/// Applies to fills after the update; cleared when the market settles.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    /// 0 to 10,000.
+    pub multiplier: u32,
+}
+
+impl UpdateOrderGroupMultiplierRequest {
+    pub fn validate(&self) -> Result<(), KalshiError> {
+        if self.multiplier > 10_000 {
+            return Err(KalshiError::InvalidParams(
+                "PUT /portfolio/order_group_multipliers: multiplier must be 0..=10000".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct CreateOrderGroupRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -548,6 +585,31 @@ impl KalshiRestClient {
     ) -> Result<EmptyResponse, KalshiError> {
         let path = Self::full_path(&format!("/portfolio/order_groups/{order_group_id}/trigger"));
         let body = EmptyResponse::default();
+        self.send(Method::PUT, &path, Some(&params), Some(&body), true)
+            .await
+    }
+
+    /// List order group multipliers. Omit `subaccount` for all subaccounts.
+    pub async fn get_order_group_multipliers(
+        &self,
+        subaccount: Option<u32>,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Set the order group multiplier of one market for a subaccount
+    /// (defaults to the primary account).
+    pub async fn update_order_group_multiplier(
+        &self,
+        subaccount: Option<u32>,
+        body: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        body.validate()?;
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
         self.send(Method::PUT, &path, Some(&params), Some(&body), true)
             .await
     }
