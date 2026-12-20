@@ -3,8 +3,28 @@
 ## Spec Notes
 - Spec notes: `docs/spec-parity.md`
 
-The unreleased `0.11.0` refresh is source-breaking (deprecated `no_sub_title` and
-Perps `exchange_index` are now optional and `#[deprecated]`) on top of the `0.10.0` cutover. The
+The unreleased `0.12.0` refresh is source-breaking on top of `0.11.0`. Migrating:
+
+- Read the fixed-point dollar fields instead of the deprecated whole-cent
+  integers, which are now `Option` and `#[deprecated]`:
+  `GetBalanceResponse::portfolio_value_dollars`,
+  `Settlement::{revenue_dollars, value_dollars}` and
+  `GetPortfolioRestingOrderTotalValueResponse::total_resting_order_value_dollars`.
+- `GetEventResponse::markets` is `Option` and deprecated; request
+  `with_nested_markets` and read `event.markets`.
+- `Market::expiration_time` (use `latest_expiration_time`) and
+  `Market::functional_strike` are gone, following the schema.
+- Struct literals need the new fields: `CreateQuoteRequest::allowed_leg_misses`,
+  `WsUpdateSubscriptionParamsV2::match_ids`, `GetPositionsParams::sort_by`,
+  `GetIncentiveProgramsParams::{series_ticker, event_ticker}` and the exit-trigger
+  slippage caps. Prefer `..Default::default()` where the type has one.
+- Exhaustive matches gain variants: WebSocket message types and channels,
+  `MarginSubaccountType::{ManagedIsolated, Swaps}`, `PaymentType`,
+  `IntraExchangeInstanceTransferStatus::Failed`, `SettlementResult::Unset`.
+  `MarginMarketStatus::Closed` is now `Finalized`.
+- Use `KalshiEnvironment::user_ws_url()` instead of the deprecated `warp_ws_url()`.
+
+The
 compatibility tuple in [`CHANGELOG.md`](../CHANGELOG.md) records the exact
 published Predictions and perps specifications, rather than treating the crate
 version or unchanged AsyncAPI version as a freshness signal.

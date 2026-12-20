@@ -180,6 +180,10 @@ pub enum ApiKeyType {
 pub struct ApiKey {
     pub api_key_id: String,
     pub name: String,
+    /// Signing algorithm, including on keys created before the field
+    /// existed. Omitted when the algorithm is unknown.
+    #[serde(default)]
+    pub key_type: Option<ApiKeyType>,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub scopes: Vec<String>,
     #[serde(default)]

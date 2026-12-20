@@ -105,6 +105,11 @@ pub struct RFQ {
     pub updated_ts: Option<String>,
     #[serde(default)]
     pub rfq_batch_id: Option<String>,
+    /// Selected legs that may lose while the combo still pays Yes; `0` is a
+    /// standard combo. Present when `mve_collection_ticker` is set. A combo
+    /// without it has no known rule and must not be treated as standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }
@@ -130,6 +135,9 @@ pub struct GetQuotesParams {
     pub rfq_creator_user_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rfq_creator_subtrader_id: Option<String>,
+    /// With `rfq_id`, `limit` is applied as given rather than clamped to
+    /// 500: send a `limit` large enough for one page instead of paging this
+    /// listing with the cursor.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rfq_id: Option<String>,
     /// Filter to quotes responding to RFQs created by the authenticated user.
@@ -161,6 +169,32 @@ pub struct CreateQuoteRequest {
     pub post_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subaccount: Option<u32>,
+    /// Must restate the RFQ's `allowed_leg_misses` when that is above `0`;
+    /// otherwise the quote is rejected with `allowed_leg_misses_required` or
+    /// `allowed_leg_misses_mismatch`. Not needed for standard combos.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_leg_misses: Option<u32>,
+}
+
+/// Counts over one kind of accepted quote.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct QuoteCounts {
+    pub accepted_count: u64,
+    /// Confirmed quotes, apart from any in `penalized_count`.
+    pub confirmed_count: u64,
+    /// Quotes cancelled in a way that counts toward the quote timeout.
+    pub penalized_count: u64,
+}
+
+/// Counts over the caller's latest 10,000 accepted quotes.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetQuoteStatsResponse {
+    pub single: QuoteCounts,
+    /// An accepted batch quote counts once.
+    pub batch: QuoteCounts,
+    /// When the latest quote burst began. Omitted if there has been none.
+    #[serde(default)]
+    pub last_burst_started_ts: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -369,6 +403,58 @@ impl KalshiRestClient {
             &path,
             Option::<&()>::None,
             body.as_ref(),
+            true,
+        )
+        .await
+    }
+
+    /// Cancel a pending block trade proposal. Only the proposer can cancel;
+    /// a proposal that is no longer pending returns 409.
+    pub async fn cancel_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}"
+        ));
+        self.send(
+            Method::DELETE,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Reject a pending block trade proposal. Either counterparty can reject
+    /// it; the proposer cancels instead.
+    pub async fn reject_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}/reject"
+        ));
+        self.send(
+            Method::POST,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Accepted, confirmed and penalized quote counts, and when the latest
+    /// quote burst began. Kalshi limits this to one request per second.
+    pub async fn get_quote_stats(&self) -> Result<GetQuoteStatsResponse, KalshiError> {
+        let path = Self::full_path("/communications/quotes/stats");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
             true,
         )
         .await
@@ -647,8 +733,11 @@ mod tests {
             rest_remainder: true,
             post_only: Some(true),
             subaccount: None,
+            allowed_leg_misses: Some(2),
         };
-        assert_eq!(serde_json::to_value(quote).unwrap()["post_only"], true);
+        let quote = serde_json::to_value(quote).unwrap();
+        assert_eq!(quote["post_only"], true);
+        assert_eq!(quote["allowed_leg_misses"], 2);
     }
 
     #[test]

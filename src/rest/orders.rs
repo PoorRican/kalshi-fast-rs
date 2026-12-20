@@ -161,6 +161,43 @@ pub struct GetOrderQueuePositionResponse {
     pub queue_position_fp: FixedPointCount,
 }
 
+/// How much one market's fills count toward order group limits.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    /// 0 for primary, 1-63 for subaccounts.
+    pub subaccount_number: u32,
+    /// Contracts added to an order group's rolling 15-second total for each
+    /// contract matched in this market. `0` exempts the market.
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+/// `multiplier` ranges from 0 to 10,000; `1` restores the default and `0`
+/// exempts the market.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    pub multiplier: u32,
+}
+
+impl UpdateOrderGroupMultiplierRequest {
+    pub fn validate(&self) -> Result<(), KalshiError> {
+        if self.multiplier > 10_000 {
+            return Err(KalshiError::InvalidParams(
+                "PUT /portfolio/order_group_multipliers: multiplier must be 0..=10000".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetOrderGroupsResponse {
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
@@ -471,6 +508,34 @@ impl KalshiRestClient {
             true,
         )
         .await
+    }
+
+    /// List the order group multipliers the caller has set. Markets left at
+    /// the default of 1 are not listed, and a recent update can take a
+    /// moment to appear. Prediction markets only.
+    pub async fn get_order_group_multipliers(
+        &self,
+        subaccount: Option<u32>,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Set how much one market's fills count toward order group limits for
+    /// a subaccount (primary when omitted). Applies to later fills only and
+    /// is cleared when the market settles.
+    pub async fn update_order_group_multiplier(
+        &self,
+        subaccount: Option<u32>,
+        body: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        body.validate()?;
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::PUT, &path, Some(&params), Some(&body), true)
+            .await
     }
 
     pub async fn get_order_groups(

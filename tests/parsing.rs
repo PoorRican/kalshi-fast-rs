@@ -1,3 +1,4 @@
+#![allow(deprecated)]
 //! Unit tests for REST type serialization/deserialization.
 
 pub(crate) use cargo_husky as _;
@@ -454,7 +455,7 @@ fn get_balance_response_deserializes() {
     let resp: kalshi_fast::GetBalanceResponse = serde_json::from_str(json).unwrap();
     assert_eq!(resp.balance, 100000);
     assert_eq!(resp.balance_dollars, "1000.0000");
-    assert_eq!(resp.portfolio_value, 50000);
+    assert_eq!(resp.portfolio_value, Some(50000));
     assert_eq!(resp.updated_ts, 1700000000);
 }
 
@@ -558,13 +559,14 @@ fn get_event_response_deserializes_rich_schema_fields() {
     assert_eq!(resp.event.event_ticker, "EVT-1");
     assert_eq!(resp.event.collateral_return_type.as_deref(), Some("MECNET"));
     assert_eq!(resp.event.mutually_exclusive, Some(true));
-    assert_eq!(resp.markets.len(), 1);
-    assert_eq!(resp.markets[0].yes_bid_size_fp.as_deref(), Some("10.00"));
+    let event_markets = resp.markets.as_deref().expect("top-level markets");
+    assert_eq!(event_markets.len(), 1);
+    assert_eq!(event_markets[0].yes_bid_size_fp.as_deref(), Some("10.00"));
     assert_eq!(
-        resp.markets[0].occurrence_datetime.as_deref(),
+        event_markets[0].occurrence_datetime.as_deref(),
         Some("2026-04-16T18:30:00Z")
     );
-    assert_eq!(resp.markets[0].strike_type.as_deref(), Some("greater"));
+    assert_eq!(event_markets[0].strike_type.as_deref(), Some("greater"));
 }
 
 #[test]
@@ -764,7 +766,8 @@ fn get_positions_response_deserializes() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": true
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -779,6 +782,7 @@ fn get_positions_response_deserializes() {
 
     let resp: kalshi_fast::GetPositionsResponse = serde_json::from_str(json).unwrap();
     assert_eq!(resp.market_positions.len(), 1);
+    assert!(resp.market_positions[0].netting_enabled);
     assert_eq!(resp.market_positions[0].position_fp, "5.00");
     assert_eq!(resp.event_positions.len(), 1);
     assert_eq!(resp.cursor, Some("abc123".into()));
@@ -795,7 +799,8 @@ fn positions_page_from_response() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": true
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -1273,8 +1278,9 @@ fn get_event_response_deserializes_nested_event_markets() {
     let nested = resp.event.markets.as_ref().unwrap();
     assert_eq!(nested.len(), 1);
     assert_eq!(nested[0].ticker, "MKT-NESTED-1");
-    assert_eq!(resp.markets.len(), 1);
-    assert_eq!(resp.markets[0].ticker, "MKT-TOP-1");
+    let event_markets = resp.markets.as_deref().expect("top-level markets");
+    assert_eq!(event_markets.len(), 1);
+    assert_eq!(event_markets[0].ticker, "MKT-TOP-1");
 }
 
 #[test]
@@ -1424,7 +1430,7 @@ fn settlements_deserialize_current_schema() {
     let current: kalshi_fast::GetSettlementsResponse = serde_json::from_str(json).unwrap();
     assert_eq!(current.settlements[0].yes_total_cost_dollars, "0.5500");
     assert_eq!(current.settlements[0].no_total_cost_dollars, "0.0000");
-    assert_eq!(current.settlements[0].revenue, 100);
+    assert_eq!(current.settlements[0].revenue, Some(100));
     assert_eq!(
         current.settlements[0].market_result,
         kalshi_fast::SettlementResult::Scalar

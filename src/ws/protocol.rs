@@ -259,12 +259,14 @@ impl WsProtocol for EventContractProtocol {
     }
 
     fn records_update(update: &Self::UpdateParams) -> bool {
+        // Match actions are not recorded: `subscribe` has no match seed to
+        // replay them through.
         !matches!(
             update.action,
             crate::ws::types::WsUpdateAction::GetSnapshot
                 | crate::ws::types::WsUpdateAction::Indexlist
                 | crate::ws::types::WsUpdateAction::UnderlyingList
-        )
+        ) && !update.action.is_match_action()
     }
 
     fn merge_subscribe(active: &mut Self::SubscribeParams, incoming: Self::SubscribeParams) {

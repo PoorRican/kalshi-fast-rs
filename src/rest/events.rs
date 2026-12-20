@@ -144,8 +144,11 @@ pub struct GetEventParams {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetEventResponse {
     pub event: EventData,
-    #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
-    pub markets: Vec<Market>,
+    /// Still returned. `with_nested_markets` fills `event.markets` with the
+    /// same value.
+    #[serde(default)]
+    #[deprecated(note = "request with_nested_markets and read event.markets")]
+    pub markets: Option<Vec<Market>>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }

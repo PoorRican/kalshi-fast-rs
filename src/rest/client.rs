@@ -1,7 +1,8 @@
 use crate::rest::events::GetEventForecastPercentileHistoryParams;
 use crate::rest::rate_limit::{RateLimitConfig, RateLimitTier, RateLimiter, rate_limit_kind};
 use crate::rest::retry::{
-    RetryConfig, build_http_error, retry_after_delay, retryable_reqwest_error, retryable_status,
+    RetryConfig, build_http_error, is_quota_rejection, retry_after_delay, retryable_reqwest_error,
+    retryable_status,
 };
 use crate::rest::structured_targets::GetStructuredTargetsParams;
 use crate::{KalshiAuth, KalshiEnvironment, KalshiError, REST_PREFIX};
@@ -322,10 +323,10 @@ impl KalshiRestClient {
                         .and_then(|v| v.to_str().ok())
                         .map(|s| s.to_string());
 
-                    let retry_after = if status == StatusCode::TOO_MANY_REQUESTS {
-                        retry_after_delay(&headers)
-                    } else {
+                    let retry_after = if status.is_success() {
                         None
+                    } else {
+                        retry_after_delay(&headers)
                     };
                     let bytes = resp.bytes().await?;
 
@@ -344,13 +345,19 @@ impl KalshiRestClient {
                         });
                     }
 
+                    let error = build_http_error(status, &bytes, request_id, retry_after);
                     let should_retry = retry_number < self.retry_config.max_retries
                         && self.retry_config.allows_method(&method)
-                        && retryable_status(status);
+                        && retryable_status(status)
+                        && !is_quota_rejection(status, &error);
 
                     if should_retry {
                         retry_number = retry_number.saturating_add(1);
+                        // Only a 429 wait is honored before a retry; current
+                        // 429 responses carry `X-RateLimit-*` but no
+                        // `Retry-After`, so this normally falls back to backoff.
                         let delay = retry_after
+                            .filter(|_| status == StatusCode::TOO_MANY_REQUESTS)
                             .unwrap_or_else(|| self.retry_config.backoff_delay(retry_number));
                         if !delay.is_zero() {
                             sleep(delay).await;
@@ -358,7 +365,7 @@ impl KalshiRestClient {
                         continue;
                     }
 
-                    return Err(build_http_error(status, &bytes, request_id));
+                    return Err(error);
                 }
                 Err(err) => {
                     let should_retry = retry_number < self.retry_config.max_retries
@@ -590,6 +597,7 @@ mod tests {
             StatusCode::TOO_MANY_REQUESTS,
             body,
             Some("req-1".to_string()),
+            None,
         );
         match err {
             KalshiError::Http {
@@ -597,6 +605,7 @@ mod tests {
                 api_error,
                 raw_body,
                 request_id,
+                ..
             } => {
                 assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
                 assert_eq!(request_id.as_deref(), Some("req-1"));
@@ -612,13 +621,14 @@ mod tests {
     #[test]
     fn http_error_handles_non_json_body() {
         let body = b"plain error body";
-        let err = build_http_error(StatusCode::BAD_REQUEST, body, None);
+        let err = build_http_error(StatusCode::BAD_REQUEST, body, None, None);
         match err {
             KalshiError::Http {
                 status,
                 api_error,
                 raw_body,
                 request_id,
+                ..
             } => {
                 assert_eq!(status, StatusCode::BAD_REQUEST);
                 assert!(api_error.is_none());
@@ -632,7 +642,7 @@ mod tests {
     #[test]
     fn http_error_parses_wrapped_error_envelope() {
         let body = br#"{"error":{"code":"bad_request","message":"invalid","details":"ticker"}}"#;
-        let err = build_http_error(StatusCode::BAD_REQUEST, body, None);
+        let err = build_http_error(StatusCode::BAD_REQUEST, body, None, None);
         match err {
             KalshiError::Http { api_error, .. } => {
                 let api_error = api_error.expect("expected api error");
