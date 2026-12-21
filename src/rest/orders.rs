@@ -74,11 +74,11 @@ pub struct Order {
     pub user_id: String,
     pub client_order_id: String,
     pub ticker: String,
-    /// Deprecated by the API; use `outcome_side` or `book_side`.
     #[serde(default)]
+    #[deprecated(note = "use outcome_side or book_side")]
     pub side: Option<YesNo>,
-    /// Deprecated by the API; use `outcome_side` or `book_side`.
     #[serde(default)]
+    #[deprecated(note = "use outcome_side or book_side")]
     pub action: Option<BuySell>,
     /// Normalized outcome side (yes | no).
     pub outcome_side: YesNo,
@@ -165,6 +165,32 @@ pub struct GetOrderQueuePositionResponse {
 pub struct GetOrderGroupsResponse {
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub order_groups: Vec<OrderGroup>,
+}
+
+/// How much each contract filled in a market counts toward its order group's
+/// rolling 15-second limit. Prediction markets only.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    pub subaccount_number: u32,
+    /// 0 to 10,000; `0` exempts the market. Markets without a multiplier
+    /// count 1 per contract.
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+/// Applies to fills after the update; `1` restores the default. Multipliers
+/// are cleared when the market settles.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    pub multiplier: u32,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -483,6 +509,34 @@ impl KalshiRestClient {
             .await
     }
 
+    /// List the order group multipliers set on a subaccount, or on all
+    /// subaccounts when `subaccount` is omitted.
+    ///
+    /// **Requires auth.**
+    pub async fn get_order_group_multipliers(
+        &self,
+        subaccount: Option<u32>,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Set a market's order group multiplier for a subaccount (default 0).
+    ///
+    /// **Requires auth.**
+    pub async fn update_order_group_multiplier(
+        &self,
+        subaccount: Option<u32>,
+        body: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::PUT, &path, Some(&params), Some(&body), true)
+            .await
+    }
+
     pub async fn create_order_group(
         &self,
         body: CreateOrderGroupRequest,
@@ -783,5 +837,58 @@ mod tests {
         assert_eq!(group.orders, ["order-1", "order-2"]);
         assert_eq!(group.contracts_limit_fp.as_deref(), Some("100.00"));
         assert_eq!(group.exchange_index, Some(2));
+    }
+
+    #[test]
+    fn order_group_multiplier_request_and_listing() {
+        let request = UpdateOrderGroupMultiplierRequest {
+            market_ticker: "MARKET".into(),
+            multiplier: 0,
+        };
+        assert_eq!(
+            serde_json::to_value(request).unwrap(),
+            json!({"market_ticker": "MARKET", "multiplier": 0})
+        );
+        let value = json!({"order_group_multipliers": [{
+            "market_ticker": "MARKET", "subaccount_number": 0,
+            "multiplier": 10000, "exchange_index": 2,
+            "last_updated_ts": "2026-12-11T00:00:00Z"
+        }]});
+        let listing: GetOrderGroupMultipliersResponse =
+            serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(listing.order_group_multipliers[0].multiplier, 10000);
+        assert_eq!(listing.order_group_multipliers[0].subaccount_number, 0);
+        assert_eq!(listing.order_group_multipliers[0].exchange_index, 2);
+        let mut missing = value;
+        missing["order_group_multipliers"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("multiplier");
+        assert!(serde_json::from_value::<GetOrderGroupMultipliersResponse>(missing).is_err());
+        assert!(serde_json::from_value::<GetOrderGroupMultipliersResponse>(json!({})).is_err());
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn order_legacy_direction_is_optional() {
+        let value = json!({
+            "order_id": "o", "user_id": "u", "client_order_id": "c", "ticker": "T",
+            "outcome_side": "no", "book_side": "ask", "type": "limit",
+            "status": "resting", "yes_price_dollars": "0.4000",
+            "no_price_dollars": "0.6000", "fill_count_fp": "0.00",
+            "remaining_count_fp": "1.00", "initial_count_fp": "1.00",
+            "taker_fill_cost_dollars": "0.0000", "maker_fill_cost_dollars": "0.0000",
+            "taker_fees_dollars": "0.0000", "maker_fees_dollars": "0.0000"
+        });
+        let order: Order = serde_json::from_value(value.clone()).unwrap();
+        assert!(order.side.is_none());
+        assert!(order.action.is_none());
+        assert!(matches!(order.book_side, BookSide::Ask));
+        let mut legacy = value;
+        legacy["side"] = json!("no");
+        legacy["action"] = json!("buy");
+        let order: Order = serde_json::from_value(legacy).unwrap();
+        assert!(matches!(order.side, Some(YesNo::No)));
+        assert!(matches!(order.action, Some(BuySell::Buy)));
     }
 }

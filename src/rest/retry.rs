@@ -73,6 +73,11 @@ pub(crate) fn build_http_error(
         error: ErrorResponse,
     }
 
+    #[derive(serde::Deserialize)]
+    struct MsgOnlyErrorBody {
+        msg: String,
+    }
+
     let raw_body = String::from_utf8_lossy(bytes).to_string();
     let normalize = |error: ErrorResponse| {
         if error.code.is_some() || error.message.is_some() || error.details.is_some() {
@@ -88,6 +93,17 @@ pub(crate) fn build_http_error(
             serde_json::from_slice::<ErrorResponse>(bytes)
                 .ok()
                 .and_then(normalize)
+        })
+        // Some path or query parameters that fail to parse return a bare
+        // top-level `msg`; surface it as the message.
+        .or_else(|| {
+            serde_json::from_slice::<MsgOnlyErrorBody>(bytes)
+                .ok()
+                .map(|body| ErrorResponse {
+                    code: None,
+                    message: Some(body.msg),
+                    details: None,
+                })
         });
     KalshiError::Http {
         status,

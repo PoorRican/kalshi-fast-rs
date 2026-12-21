@@ -97,9 +97,11 @@ pub struct EventData {
     #[serde(default)]
     pub sub_title: Option<String>,
     #[serde(default)]
+    #[deprecated(note = "use the series-level category")]
     pub category: Option<String>,
     #[serde(default)]
     pub strike_date: Option<String>,
+    /// Omitted on events that do not use a period strike.
     #[serde(default)]
     pub strike_period: Option<String>,
     #[serde(default)]
@@ -144,8 +146,10 @@ pub struct GetEventParams {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetEventResponse {
     pub event: EventData,
-    #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
-    pub markets: Vec<Market>,
+    /// Still returned. Request `with_nested_markets` and read `event.markets`.
+    #[serde(default)]
+    #[deprecated(note = "use with_nested_markets and read event.markets")]
+    pub markets: Option<Vec<Market>>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }
@@ -523,5 +527,28 @@ mod tests {
             event.product_metadata.unwrap()["market_details"],
             "arbitrary"
         );
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn event_tolerates_omitted_strike_period_and_top_level_markets() {
+        let response: GetEventResponse = serde_json::from_str(
+            r#"{"event": {"event_ticker": "EVENT", "series_ticker": "SERIES",
+                "title": "t", "sub_title": "s", "collateral_return_type": "MECNET",
+                "mutually_exclusive": true, "settlement_sources": null}}"#,
+        )
+        .unwrap();
+        assert_eq!(response.event.strike_period, None);
+        assert_eq!(response.event.category, None);
+        assert!(response.markets.is_none());
+
+        let response: GetEventResponse = serde_json::from_str(
+            r#"{"event": {"event_ticker": "EVENT", "strike_period": "week",
+                "category": "Economics"}, "markets": [{"ticker": "M"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(response.event.strike_period.as_deref(), Some("week"));
+        assert_eq!(response.event.category.as_deref(), Some("Economics"));
+        assert_eq!(response.markets.unwrap()[0].ticker, "M");
     }
 }

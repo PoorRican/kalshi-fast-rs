@@ -25,7 +25,10 @@ async fn test_get_balance() {
 
     // Balance fields should exist (may be 0)
     assert!(resp.balance >= 0);
-    assert!(resp.portfolio_value >= 0);
+    #[allow(deprecated)]
+    {
+        assert!(resp.portfolio_value.is_none_or(|value| value >= 0));
+    }
     assert!(resp.updated_ts > 0);
 }
 
@@ -205,7 +208,11 @@ async fn test_get_portfolio_total_resting_order_value() {
     .expect("timeout");
 
     match resp {
-        Ok(resp) => assert!(resp.total_resting_order_value >= 0),
+        #[allow(deprecated)]
+        Ok(resp) => assert!(
+            resp.total_resting_order_value
+                .is_none_or(|value| value >= 0)
+        ),
         Err(KalshiError::Http {
             status, api_error, ..
         }) => {
@@ -346,7 +353,7 @@ async fn test_get_quotes() {
         client
             .get_quotes(GetQuotesParams {
                 rfq_id: Some(first_rfq.id.clone()),
-                rfq_creator_user_id: first_rfq.creator_user_id.clone(),
+                rfq_user_filter: Some("self".to_string()),
                 limit: Some(10),
                 ..Default::default()
             })
@@ -516,7 +523,7 @@ async fn test_get_quotes_all() {
         client
             .get_quotes_all(GetQuotesParams {
                 rfq_id: Some(first_rfq.id.clone()),
-                rfq_creator_user_id: first_rfq.creator_user_id.clone(),
+                rfq_user_filter: Some("self".to_string()),
                 limit: Some(100),
                 ..Default::default()
             })

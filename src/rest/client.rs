@@ -644,6 +644,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn http_error_parses_msg_only_body() {
+        let body = br#"{"msg":"invalid limit"}"#;
+        let err = build_http_error(StatusCode::BAD_REQUEST, body, None);
+        match err {
+            KalshiError::Http {
+                api_error,
+                raw_body,
+                ..
+            } => {
+                let api_error = api_error.expect("expected api error");
+                assert_eq!(api_error.code, None);
+                assert_eq!(api_error.message.as_deref(), Some("invalid limit"));
+                assert_eq!(api_error.details, None);
+                assert!(raw_body.contains("invalid limit"));
+            }
+            other => panic!("unexpected error: {:?}", other),
+        }
+    }
+
     #[tokio::test]
     async fn rest_success_parse_error_exposes_raw_bytes_and_reason() {
         let body = r#"{"exchange_active":"true","trading_active":true}"#;

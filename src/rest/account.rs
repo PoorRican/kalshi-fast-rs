@@ -180,6 +180,9 @@ pub enum ApiKeyType {
 pub struct ApiKey {
     pub api_key_id: String,
     pub name: String,
+    /// Omitted when the key's signing algorithm is unknown.
+    #[serde(default)]
+    pub key_type: Option<ApiKeyType>,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub scopes: Vec<String>,
     #[serde(default)]
@@ -563,5 +566,20 @@ mod tests {
             response.volume_progress[0].goals[0].keep_volume_goal_fp,
             "100000.00"
         );
+    }
+
+    #[test]
+    fn listed_api_key_reports_algorithm_when_known() {
+        let keys: GetApiKeysResponse = serde_json::from_value(serde_json::json!({
+            "api_keys": [
+                {"api_key_id": "a", "name": "rsa", "key_type": "rsa",
+                 "scopes": ["read", "write::transfer", "read::portfolio_balance"]},
+                {"api_key_id": "b", "name": "legacy", "scopes": []}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(keys.api_keys[0].key_type, Some(ApiKeyType::Rsa));
+        assert_eq!(keys.api_keys[0].scopes[1], "write::transfer");
+        assert_eq!(keys.api_keys[1].key_type, None);
     }
 }

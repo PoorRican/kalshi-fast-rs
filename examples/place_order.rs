@@ -20,7 +20,8 @@ async fn main() -> anyhow::Result<()> {
     let balance = client.get_balance(Default::default()).await?;
     println!(
         "balance: {} portfolio_value: {}",
-        balance.balance, balance.portfolio_value
+        balance.balance_dollars,
+        balance.portfolio_value_dollars.as_deref().unwrap_or("n/a")
     );
 
     let resp = client
