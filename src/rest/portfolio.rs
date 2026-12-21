@@ -123,8 +123,10 @@ pub struct MarketPosition {
     pub last_updated_ts: String,
     /// Whether netting applies to the position's event. Fixed at the
     /// subaccount's first order in the event, so it can differ from the
-    /// subaccount's current netting setting.
-    pub netting_enabled: bool,
+    /// subaccount's current netting setting. Required by the spec; `None`
+    /// only when a payload predates the field. Absence is never read as `false`.
+    #[serde(default)]
+    pub netting_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1085,10 +1087,11 @@ mod tests {
             "last_updated_ts": "2026-11-05T00:00:00Z", "netting_enabled": true
         });
         let position: MarketPosition = serde_json::from_value(value.clone()).unwrap();
-        assert!(position.netting_enabled);
+        assert_eq!(position.netting_enabled, Some(true));
         let mut missing = value;
         missing.as_object_mut().unwrap().remove("netting_enabled");
-        assert!(serde_json::from_value::<MarketPosition>(missing).is_err());
+        let position: MarketPosition = serde_json::from_value(missing).unwrap();
+        assert_eq!(position.netting_enabled, None);
     }
 
     #[test]

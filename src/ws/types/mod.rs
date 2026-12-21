@@ -39,7 +39,8 @@ pub struct MarketPositionRef<'a> {
     pub fees_paid_dollars: FixedPointDollarsRef<'a>,
     #[serde(borrow)]
     pub last_updated_ts: Cow<'a, str>,
-    pub netting_enabled: bool,
+    #[serde(default)]
+    pub netting_enabled: Option<bool>,
 }
 
 impl<'a> MarketPositionRef<'a> {
