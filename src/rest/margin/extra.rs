@@ -92,6 +92,34 @@ pub struct GetMarginCorporateActionsResponse {
     pub corporate_actions: Vec<MarginCorporateAction>,
 }
 
+/// A cash payment received (positive) or paid (negative) for a cash
+/// dividend, special dividend or cash spin-off. Stock splits are not listed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarginCorporateActionPaymentHistoryEntry {
+    /// Matches `id` in `GET /margin/corporate_actions`.
+    pub corporate_action_id: String,
+    #[serde(rename = "type")]
+    pub action_type: MarginCorporateActionType,
+    pub market_ticker: String,
+    /// The action's execution time; cash can post to the balance after it.
+    pub payment_time: String,
+    /// Gross dollar amount before withholding.
+    pub payment_amount: String,
+    /// Signed position the payment was computed on.
+    pub quantity: String,
+    /// Required but nullable.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub subaccount_number: Option<i64>,
+    pub subaccount_type: MarginSubaccountType,
+    /// Subtract from `payment_amount` for the net cash amount.
+    pub withholding_amount: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GetMarginCorporateActionPaymentHistoryResponse {
+    pub payment_history: Vec<MarginCorporateActionPaymentHistoryEntry>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarginHolidayWindow {
     pub from: String,
@@ -103,6 +131,19 @@ pub struct MarginHolidayWindow {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarginMarketScheduleDetails {
     pub kalshi_trading_holidays: Vec<MarginHolidayWindow>,
+    /// Recurring trading hours; absent until schedule synchronization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kalshi_trading_schedule: Option<MarginTradingCronSchedule>,
+}
+
+/// Five-field cron expressions (day of week 0 is Sunday) evaluated in
+/// `timezone`. Empty arrays mean continuous trading except for holidays.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarginTradingCronSchedule {
+    /// IANA timezone; the spec currently publishes only `America/New_York`.
+    pub timezone: String,
+    pub open_crons: Vec<String>,
+    pub close_crons: Vec<String>,
 }
 
 /// The response itself is a map keyed by market ticker, not an envelope.
@@ -209,6 +250,18 @@ pub struct SetIsolatedExitTriggerRequest {
     pub trail_amount: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trail_bps: Option<i32>,
+    /// Dollar cap on how far the stop-loss (or trailing stop) exit may fill past the mark.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_amount: Option<String>,
+    /// Basis-point alternative to `stop_loss_slippage_amount`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_bps: Option<i32>,
+    /// Dollar cap on how far the take-profit exit may fill past its price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_amount: Option<String>,
+    /// Basis-point alternative to `take_profit_slippage_amount`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_bps: Option<i32>,
 }
 
 /// `count` and `anchor_order_id` are mutually exclusive. Either makes this an
@@ -232,15 +285,40 @@ pub struct SetCrossExitTriggerRequest {
     pub trail_amount: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trail_bps: Option<i32>,
+    /// Dollar cap on how far the stop-loss (or trailing stop) exit may fill past the mark.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_amount: Option<String>,
+    /// Basis-point alternative to `stop_loss_slippage_amount`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_bps: Option<i32>,
+    /// Dollar cap on how far the take-profit exit may fill past its price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_amount: Option<String>,
+    /// Basis-point alternative to `take_profit_slippage_amount`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_bps: Option<i32>,
 }
 
-/// At least one bracket leg is required; an omitted leg is cleared.
+/// At least one bracket leg is required; an omitted leg is cleared. An edit
+/// that omits a leg's slippage cap keeps it.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct UpdateExitTriggerRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_loss_price: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub take_profit_price: Option<String>,
+    /// Dollar cap on how far the stop-loss (or trailing stop) exit may fill past the mark.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_amount: Option<String>,
+    /// Basis-point alternative to `stop_loss_slippage_amount`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_bps: Option<i32>,
+    /// Dollar cap on how far the take-profit exit may fill past its price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_amount: Option<String>,
+    /// Basis-point alternative to `take_profit_slippage_amount`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_bps: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -267,6 +345,14 @@ pub struct ExitTrigger {
     pub trail_amount: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trail_bps: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_bps: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_bps: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watermark_price: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -361,6 +447,53 @@ pub struct GetFCMSubtraderRiskControlsResponse {
 #[derive(Debug, Clone, Serialize)]
 pub struct UpdateFCMNotionalRiskLimitRequest {
     pub notional_value_risk_limit: String,
+}
+
+/// Zero is allowed and freezes new risk.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateFCMIMCapRequest {
+    pub im_cap: String,
+}
+
+/// `im_cap` is absent when no cap is set; `current_im` is absent while the
+/// total is unavailable and may exceed `im_cap`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GetFCMIMCapResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub im_cap: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_im: Option<String>,
+}
+
+/// Side of the position being moved by an FCM position transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarginPositionSide {
+    Long,
+    Short,
+}
+
+/// Moves one market's position from a subtrader into a subtrader under the
+/// FCM's error account. Supply a ticker or market ID; ticker takes precedence.
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateMarginFCMPositionTransferRequest {
+    pub source_subtrader_id: String,
+    pub target_subtrader_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub market_id: Option<String>,
+    pub side: MarginPositionSide,
+    pub count: String,
+    pub price: String,
+    /// UUID that makes the request idempotent per source subtrader (not
+    /// retained across an exchange restart).
+    pub client_transfer_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateMarginFCMPositionTransferResponse {
+    pub position_transfer_id: String,
 }
 
 #[derive(Serialize)]
@@ -690,6 +823,64 @@ impl KalshiRestClient {
             .await
     }
 
+    /// Cash received or paid for corporate actions over an inclusive UTC date range.
+    pub async fn get_margin_corporate_action_payment_history(
+        &self,
+        params: GetMarginCorporateActionPaymentHistoryParams,
+    ) -> Result<GetMarginCorporateActionPaymentHistoryResponse, KalshiError> {
+        let path = Self::full_path("/margin/corporate_action_payment_history");
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Moves a subtrader's position into the FCM's error account. Kalshi must
+    /// enable this endpoint for the FCM.
+    pub async fn create_margin_fcm_position_transfer(
+        &self,
+        body: &CreateMarginFCMPositionTransferRequest,
+    ) -> Result<CreateMarginFCMPositionTransferResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/positions/transfers");
+        self.send(Method::POST, &path, Option::<&()>::None, Some(body), true)
+            .await
+    }
+
+    /// Reads the FCM member's account-level initial margin cap and current total.
+    pub async fn get_fcm_im_cap(&self) -> Result<GetFCMIMCapResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/im_cap");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Sets the account-level initial margin cap. After a 500 or timeout, read
+    /// the cap back before resending.
+    pub async fn update_fcm_im_cap(
+        &self,
+        body: &UpdateFCMIMCapRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/im_cap");
+        self.send(Method::PUT, &path, Option::<&()>::None, Some(body), true)
+            .await
+    }
+
+    /// Clears the account-level initial margin cap.
+    pub async fn delete_fcm_im_cap(&self) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/im_cap");
+        self.send(
+            Method::DELETE,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
     pub async fn delete_fcm_notional_risk_limit(&self) -> Result<EmptyResponse, KalshiError> {
         let path = Self::full_path("/margin/fcm/notional_risk_limit");
         self.send(
@@ -739,11 +930,40 @@ mod tests {
         );
         let update = UpdateExitTriggerRequest {
             stop_loss_price: Some("90.00".into()),
-            take_profit_price: None,
+            ..Default::default()
         };
         assert_eq!(
             serde_json::to_value(update).unwrap(),
             json!({"stop_loss_price":"90.00"})
+        );
+        let capped = UpdateExitTriggerRequest {
+            stop_loss_slippage_bps: Some(50),
+            take_profit_slippage_amount: Some("0.2500".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(capped).unwrap(),
+            json!({"stop_loss_slippage_bps":50, "take_profit_slippage_amount":"0.2500"})
+        );
+        let isolated = SetIsolatedExitTriggerRequest {
+            stop_loss_price: Some("100.0000".into()),
+            stop_loss_slippage_amount: Some("1.0000".into()),
+            take_profit_slippage_bps: Some(25),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(isolated).unwrap(),
+            json!({"stop_loss_price":"100.0000", "stop_loss_slippage_amount":"1.0000", "take_profit_slippage_bps":25})
+        );
+        let cross = SetCrossExitTriggerRequest {
+            take_profit_price: Some("120.00".into()),
+            stop_loss_slippage_bps: Some(10),
+            take_profit_slippage_amount: Some("0.5000".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(cross).unwrap(),
+            json!({"take_profit_price":"120.00", "stop_loss_slippage_bps":10, "take_profit_slippage_amount":"0.5000"})
         );
         let query = ExitTriggerQuery {
             subaccount: Some(0),
@@ -868,5 +1088,156 @@ mod tests {
         ] {
             assert!(cancelled.get(field).is_none());
         }
+    }
+
+    #[test]
+    fn exit_trigger_response_carries_slippage_caps() {
+        let capped = json!({
+            "id": "trigger", "ticker": "T", "kind": "bracket", "status": "active",
+            "stop_loss_price": "90.0000", "take_profit_price": "120.0000",
+            "stop_loss_slippage_amount": "1.5000", "take_profit_slippage_bps": 25,
+            "count": "2.00", "filled_count": "0.00",
+            "created_time": "2026-12-17T00:00:00Z",
+            "updated_time": "2026-12-17T00:01:00Z"
+        });
+        let trigger: ExitTrigger = serde_json::from_value(capped.clone()).unwrap();
+        assert_eq!(trigger.stop_loss_slippage_amount.as_deref(), Some("1.5000"));
+        assert_eq!(trigger.stop_loss_slippage_bps, None);
+        assert_eq!(trigger.take_profit_slippage_amount, None);
+        assert_eq!(trigger.take_profit_slippage_bps, Some(25));
+        assert_eq!(serde_json::to_value(&trigger).unwrap(), capped);
+    }
+
+    #[test]
+    fn corporate_action_payment_history_requires_every_published_field() {
+        let entry = json!({
+            "corporate_action_id": "ca-1", "type": "cash_dividend",
+            "market_ticker": "KXAAPLPERP", "payment_time": "2026-11-20T21:00:00Z",
+            "payment_amount": "-12.5000", "quantity": "-50.00",
+            "subaccount_number": null, "subaccount_type": "managed_isolated",
+            "withholding_amount": "0.0000"
+        });
+        let response: GetMarginCorporateActionPaymentHistoryResponse =
+            serde_json::from_value(json!({"payment_history": [entry.clone()]})).unwrap();
+        let parsed = &response.payment_history[0];
+        assert!(matches!(
+            parsed.action_type,
+            MarginCorporateActionType::CashDividend
+        ));
+        assert_eq!(parsed.subaccount_number, None);
+        assert!(matches!(
+            parsed.subaccount_type,
+            MarginSubaccountType::ManagedIsolated
+        ));
+        assert_eq!(parsed.withholding_amount, "0.0000");
+        assert_eq!(serde_json::to_value(parsed).unwrap(), entry);
+
+        for field in [
+            "corporate_action_id",
+            "type",
+            "market_ticker",
+            "payment_time",
+            "payment_amount",
+            "quantity",
+            "subaccount_number",
+            "subaccount_type",
+            "withholding_amount",
+        ] {
+            let mut missing = entry.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(
+                serde_json::from_value::<MarginCorporateActionPaymentHistoryEntry>(missing)
+                    .is_err(),
+                "{field} is required"
+            );
+        }
+        assert!(
+            serde_json::from_value::<GetMarginCorporateActionPaymentHistoryResponse>(json!({}))
+                .is_err()
+        );
+
+        let params = GetMarginCorporateActionPaymentHistoryParams {
+            start_date: "2026-11-01".into(),
+            end_date: "2026-11-30".into(),
+            ticker: None,
+            subaccount: Some(0),
+        };
+        assert_eq!(
+            serde_json::to_value(params).unwrap(),
+            json!({"start_date":"2026-11-01","end_date":"2026-11-30","subaccount":0})
+        );
+    }
+
+    #[test]
+    fn fcm_im_cap_and_position_transfer_shapes() {
+        let empty: GetFCMIMCapResponse = serde_json::from_value(json!({})).unwrap();
+        assert!(empty.im_cap.is_none() && empty.current_im.is_none());
+        let cap: GetFCMIMCapResponse =
+            serde_json::from_value(json!({"im_cap":"10000000.0000","current_im":"1312.4500"}))
+                .unwrap();
+        assert_eq!(cap.im_cap.as_deref(), Some("10000000.0000"));
+        assert_eq!(cap.current_im.as_deref(), Some("1312.4500"));
+        assert_eq!(
+            serde_json::to_value(UpdateFCMIMCapRequest { im_cap: "0".into() }).unwrap(),
+            json!({"im_cap":"0"})
+        );
+
+        let transfer = CreateMarginFCMPositionTransferRequest {
+            source_subtrader_id: "user_a".into(),
+            target_subtrader_id: "error_b".into(),
+            ticker: Some("KXBTCPERP".into()),
+            market_id: None,
+            side: MarginPositionSide::Long,
+            count: "10".into(),
+            price: "63000.00".into(),
+            client_transfer_id: "6f1c5f0e-7f0b-4f5e-9a39-0d6a2f1b7c11".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(transfer).unwrap(),
+            json!({
+                "source_subtrader_id":"user_a", "target_subtrader_id":"error_b",
+                "ticker":"KXBTCPERP", "side":"long", "count":"10", "price":"63000.00",
+                "client_transfer_id":"6f1c5f0e-7f0b-4f5e-9a39-0d6a2f1b7c11"
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(MarginPositionSide::Short).unwrap(),
+            json!("short")
+        );
+        let response: CreateMarginFCMPositionTransferResponse =
+            serde_json::from_value(json!({"position_transfer_id":"pt-1"})).unwrap();
+        assert_eq!(response.position_transfer_id, "pt-1");
+        assert!(
+            serde_json::from_value::<CreateMarginFCMPositionTransferResponse>(json!({})).is_err()
+        );
+    }
+
+    #[test]
+    fn market_schedule_details_accept_optional_cron_schedule() {
+        let schedules: GetMarginMarketSchedulesResponse = serde_json::from_value(json!({
+            "KXAAPLPERP": {
+                "kalshi_trading_holidays": [],
+                "kalshi_trading_schedule": {
+                    "timezone": "America/New_York",
+                    "open_crons": ["0 20 * * 0"],
+                    "close_crons": ["0 20 * * 5"]
+                }
+            },
+            "KXBTCPERP": {"kalshi_trading_holidays": []}
+        }))
+        .unwrap();
+        let cron = schedules["KXAAPLPERP"]
+            .kalshi_trading_schedule
+            .as_ref()
+            .unwrap();
+        assert_eq!(cron.timezone, "America/New_York");
+        assert_eq!(cron.open_crons, ["0 20 * * 0"]);
+        assert!(schedules["KXBTCPERP"].kalshi_trading_schedule.is_none());
+        assert!(
+            serde_json::from_value::<MarginTradingCronSchedule>(
+                json!({"timezone":"America/New_York","open_crons":[]})
+            )
+            .is_err()
+        );
     }
 }

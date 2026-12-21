@@ -64,6 +64,30 @@ pub struct GetMarginTradesParams {
     pub min_ts: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_ts: Option<i64>,
+    /// Omit for all trades; `true` for block trades only, `false` for book trades only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_block_trade: Option<bool>,
+}
+
+/// Filters for `GET /margin/markets`.
+#[derive(Debug, Clone, Default)]
+pub struct GetMarginMarketsParams {
+    pub status: Option<MarginMarketStatus>,
+    /// Up to 100 tickers, sent as one comma-separated value. Tickers that are
+    /// not perps markets are ignored by the exchange.
+    pub tickers: Option<Vec<String>>,
+}
+
+/// Filters for `GET /margin/corporate_action_payment_history`. Dates are
+/// inclusive UTC `YYYY-MM-DD` values.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct GetMarginCorporateActionPaymentHistoryParams {
+    pub start_date: String,
+    pub end_date: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subaccount: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -260,7 +284,10 @@ pub enum MarginSelfTradePreventionType {
 pub enum MarginMarketStatus {
     Inactive,
     Active,
-    Closed,
+    Finalized,
+    /// A status this crate does not know yet. Do not send it as a filter.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -275,9 +302,18 @@ pub enum MarginOrderReason {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MarginSubaccountType {
+    /// The primary account and numbered subaccounts.
     Cross,
     Isolated,
+    /// Shares its market's isolated subaccount number.
     AutoRebalance,
+    /// A market's isolated subaccount (numbers 64 through 4095).
+    ManagedIsolated,
+    /// A cross-margined swaps wallet; its `subaccount` is the swaps code (1-63).
+    Swaps,
+    /// A type this crate does not know yet.
+    #[serde(other)]
+    Unknown,
 }
 // ---------------------------------------------------------------------------
 // Responses
@@ -330,11 +366,26 @@ pub struct MarginMarket {
     pub market_id: Option<String>,
     pub status: MarginMarketStatus,
     pub title: String,
+    /// The stock ticker for stock perps, otherwise the tracked index or feed
+    /// symbol. Empty when the market has no underlying.
+    #[serde(default)]
+    pub underlying_ticker: Option<String>,
+    /// RFC 3339 scheduled expiration; omitted for markets without one.
+    #[serde(default)]
+    pub expiration_ts: Option<String>,
     pub contract_size: String,
+    /// Contract size in the filed product specification, in `contract_size`
+    /// units. One reporting contract is `reporting_contract_size / contract_size` contracts.
+    #[serde(default)]
+    pub reporting_contract_size: Option<String>,
     pub underlying_multiplier: String,
     pub tick_size: String,
     pub fractional_trading_enabled: bool,
-    /// Null for markets that trade around the clock.
+    /// Minimum order quantity in contracts.
+    #[serde(default)]
+    pub minimum_quantity: Option<String>,
+    /// Null for markets that trade around the clock, except while one is in a
+    /// pre-open session, halted or waiting for its first open.
     #[serde(deserialize_with = "Option::deserialize")]
     pub schedule: Option<MarginMarketSchedule>,
     #[serde(default)]
@@ -366,6 +417,12 @@ pub struct MarginMarket {
     pub open_interest_notional_value_dollars: Option<String>,
     #[serde(default)]
     pub volume_24h: Option<String>,
+    /// Contracts traded in the last 24 hours where the taker was the buyer.
+    #[serde(default)]
+    pub taker_long_volume_24h: Option<String>,
+    /// Contracts traded in the last 24 hours where the taker was the seller.
+    #[serde(default)]
+    pub taker_short_volume_24h: Option<String>,
     #[serde(default)]
     pub volume_24h_notional_value_dollars: Option<String>,
     #[serde(default)]
@@ -385,6 +442,8 @@ pub struct MarginMarket {
     #[serde(default)]
     pub asset_class: Option<String>,
     #[serde(default)]
+    pub image_url: Option<String>,
+    #[serde(default)]
     pub product_metadata: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
@@ -395,6 +454,29 @@ pub struct MarginMarketSchedule {
     pub next_close_ts: Option<i64>,
     #[serde(default)]
     pub next_open_ts: Option<i64>,
+    /// Whether pre-open order rules apply now: resting limit orders can be
+    /// placed, amended and canceled but nothing executes. Defaults to false
+    /// when absent (responses captured before the pre-open rollout).
+    #[serde(default)]
+    pub is_pre_open: bool,
+    /// Unix seconds; null once the session has started or when none is scheduled.
+    #[serde(default)]
+    pub next_pre_open_ts: Option<i64>,
+    /// Null when no session is scheduled or the pre-open data could not be read.
+    #[serde(default)]
+    pub pre_open: Option<MarginMarketPreOpen>,
+}
+
+/// The pre-open session a market has entered, otherwise the earliest
+/// scheduled one that has not ended. Timestamps are Unix seconds.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MarginMarketPreOpen {
+    pub start_ts: i64,
+    pub end_ts: i64,
+    /// Band width around the reference price, in basis points; 0 means no band.
+    pub reference_width_bps: i64,
+    /// Band width around the opposite side's best price, in basis points; 0 means no band.
+    pub top_of_book_width_bps: i64,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -436,7 +518,7 @@ pub struct GetMarginMarketCandlesticksResponse {
 pub struct MarginMarketCandlestick {
     pub end_period_ts: i64,
     pub bid: MarginBidAskDistribution,
-    pub ask: MarginBidAskDistribution,
+    pub ask: MarginAskDistribution,
     pub price: MarginPriceDistribution,
     pub volume: String,
     pub volume_notional_value_dollars: String,
@@ -450,6 +532,20 @@ pub struct MarginBidAskDistribution {
     pub low: String,
     pub high: String,
     pub close: String,
+}
+
+/// Ask-quote OHLC. Every key is required, but a value is null when the
+/// orderbook had no asks.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MarginAskDistribution {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub open: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub low: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub high: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub close: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -500,6 +596,11 @@ pub struct GetMarginOrdersResponse {
 pub struct MarginOrder {
     pub order_id: String,
     pub user_id: String,
+    /// Present (0 for primary, 1-63 for numbered) when cancel, amend and
+    /// decrease can target the order by subaccount number; omitted for managed
+    /// isolated, ISV and swaps orders.
+    #[serde(default)]
+    pub subaccount: Option<u32>,
     pub client_order_id: String,
     pub ticker: String,
     pub side: BookSide,
@@ -626,6 +727,10 @@ pub struct MarginTrade {
     pub price: String,
     pub created_time: String,
     pub taker_side: BookSide,
+    /// True for trades matched off-book as block trades. `None` only when the
+    /// field is absent from an older capture.
+    #[serde(default)]
+    pub is_block_trade: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -647,7 +752,9 @@ pub struct GetMarginBalanceResponse {
         deserialize_with = "crate::types::deserialize_null_as_empty_vec"
     )]
     pub subaccount_balances: Vec<MarginSubaccountBalance>,
-    pub settled_funds: String,
+    /// Account-wide total; omitted for API keys restricted to one subaccount.
+    #[serde(default)]
+    pub settled_funds: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -757,6 +864,44 @@ pub struct GetMarginFundingRateEstimateResponse {
 
 use crate::rest::account::EmptyResponse;
 
+#[derive(Debug, Serialize)]
+struct MarginMarketsQuery<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<&'a MarginMarketStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tickers: Option<String>,
+}
+
+fn margin_markets_query(
+    params: &GetMarginMarketsParams,
+) -> Result<MarginMarketsQuery<'_>, KalshiError> {
+    if matches!(params.status, Some(MarginMarketStatus::Unknown)) {
+        return Err(KalshiError::InvalidParams(
+            "get_margin_markets: status Unknown is not a valid filter".into(),
+        ));
+    }
+    let tickers = match params.tickers.as_deref() {
+        None => None,
+        Some(tickers) => {
+            if tickers.is_empty() || tickers.len() > 100 {
+                return Err(KalshiError::InvalidParams(
+                    "get_margin_markets: tickers must contain 1 to 100 entries".into(),
+                ));
+            }
+            if tickers.iter().any(|t| t.is_empty() || t.contains(',')) {
+                return Err(KalshiError::InvalidParams(
+                    "get_margin_markets: tickers must be non-empty and contain no commas".into(),
+                ));
+            }
+            Some(tickers.join(","))
+        }
+    };
+    Ok(MarginMarketsQuery {
+        status: params.status.as_ref(),
+        tickers,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Endpoints
 // ---------------------------------------------------------------------------
@@ -779,18 +924,24 @@ impl KalshiRestClient {
         &self,
         status: Option<MarginMarketStatus>,
     ) -> Result<GetMarginMarketsResponse, KalshiError> {
+        self.get_margin_markets_with_params(GetMarginMarketsParams {
+            status,
+            tickers: None,
+        })
+        .await
+    }
+
+    /// Lists margin markets filtered by status and/or up to 100 tickers.
+    /// `tickers` is encoded as the OpenAPI form-style, non-exploded list.
+    pub async fn get_margin_markets_with_params(
+        &self,
+        params: GetMarginMarketsParams,
+    ) -> Result<GetMarginMarketsResponse, KalshiError> {
         let path = Self::full_path("/margin/markets");
-        #[derive(Serialize)]
-        struct Q<'a> {
-            #[serde(skip_serializing_if = "Option::is_none")]
-            status: Option<&'a MarginMarketStatus>,
-        }
         self.send(
             Method::GET,
             &path,
-            Some(&Q {
-                status: status.as_ref(),
-            }),
+            Some(&margin_markets_query(&params)?),
             Option::<&()>::None,
             false,
         )
@@ -1270,9 +1421,10 @@ impl KalshiRestClient {
 #[cfg(test)]
 mod tests {
     use super::{
-        AmendMarginOrderRequest, GetMarginOrderGroupResponse, GetMarginTradesParams,
-        MarginFundingHistoryEntry, MarginMarket, MarginPosition, MarginPriceDistribution,
-        MarginSubaccountType,
+        AmendMarginOrderRequest, GetMarginBalanceResponse, GetMarginMarketsParams,
+        GetMarginOrderGroupResponse, GetMarginTradesParams, MarginFundingHistoryEntry,
+        MarginMarket, MarginMarketCandlestick, MarginMarketStatus, MarginOrder, MarginPosition,
+        MarginPriceDistribution, MarginSubaccountType, MarginTrade, margin_markets_query,
     };
     use crate::types::BookSide;
 
@@ -1425,5 +1577,245 @@ mod tests {
         assert!(value.get("ticker").is_none());
         let query = serde_json::to_value(GetMarginTradesParams::default()).unwrap();
         assert!(query.get("ticker").is_none());
+    }
+
+    fn market_fixture() -> serde_json::Value {
+        serde_json::json!({
+            "ticker": "KXBTCPERP", "status": "active", "title": "Bitcoin",
+            "underlying_ticker": "BRTI",
+            "contract_size": "0.000100", "reporting_contract_size": "1.000000",
+            "underlying_multiplier": "1", "tick_size": "0.01",
+            "fractional_trading_enabled": true, "minimum_quantity": "1.00",
+            "schedule": null, "exchange_index": 0,
+            "market_version": 2, "funding_deadband": 0.0, "funding_cap": 0.1,
+            "funding_limit_unit": "percentage",
+            "funding_invalid_premium_handling": "dampen", "halt_sources": []
+        })
+    }
+
+    #[test]
+    fn margin_market_reads_december_additions_and_tolerates_their_absence() {
+        let mut fixture = market_fixture();
+        fixture["expiration_ts"] = "2027-01-01T00:00:00Z".into();
+        fixture["taker_long_volume_24h"] = "12.00".into();
+        fixture["taker_short_volume_24h"] = "7.50".into();
+        fixture["image_url"] = "https://example.test/btc.webp".into();
+        let market: MarginMarket = serde_json::from_value(fixture.clone()).unwrap();
+        assert_eq!(market.underlying_ticker.as_deref(), Some("BRTI"));
+        assert_eq!(market.reporting_contract_size.as_deref(), Some("1.000000"));
+        assert_eq!(market.minimum_quantity.as_deref(), Some("1.00"));
+        assert_eq!(
+            market.expiration_ts.as_deref(),
+            Some("2027-01-01T00:00:00Z")
+        );
+        assert_eq!(market.taker_long_volume_24h.as_deref(), Some("12.00"));
+        assert_eq!(market.taker_short_volume_24h.as_deref(), Some("7.50"));
+        assert!(market.image_url.is_some());
+        assert_eq!(market.funding_invalid_premium_handling, "dampen");
+
+        // Responses captured before these fields were published still decode.
+        for field in [
+            "underlying_ticker",
+            "reporting_contract_size",
+            "minimum_quantity",
+            "expiration_ts",
+            "taker_long_volume_24h",
+            "taker_short_volume_24h",
+            "image_url",
+        ] {
+            fixture.as_object_mut().unwrap().remove(field);
+        }
+        let market: MarginMarket = serde_json::from_value(fixture).unwrap();
+        assert!(market.underlying_ticker.is_none());
+        assert!(market.reporting_contract_size.is_none());
+        assert!(market.minimum_quantity.is_none());
+        assert!(market.expiration_ts.is_none());
+    }
+
+    #[test]
+    fn margin_market_schedule_reads_pre_open_session_and_defaults_when_absent() {
+        let mut fixture = market_fixture();
+        fixture["schedule"] = serde_json::json!({
+            "is_open": false, "next_close_ts": null, "next_open_ts": 1792000900,
+            "is_pre_open": true, "next_pre_open_ts": null,
+            "pre_open": {
+                "start_ts": 1792000840, "end_ts": 1792000900,
+                "reference_width_bps": 5000, "top_of_book_width_bps": 0
+            }
+        });
+        let market: MarginMarket = serde_json::from_value(fixture.clone()).unwrap();
+        let schedule = market.schedule.unwrap();
+        assert!(schedule.is_pre_open && !schedule.is_open);
+        assert_eq!(schedule.next_pre_open_ts, None);
+        let pre_open = schedule.pre_open.unwrap();
+        assert_eq!(
+            (pre_open.start_ts, pre_open.end_ts),
+            (1792000840, 1792000900)
+        );
+        assert_eq!(pre_open.reference_width_bps, 5000);
+        assert_eq!(pre_open.top_of_book_width_bps, 0);
+
+        fixture["schedule"] = serde_json::json!({
+            "is_open": true, "next_close_ts": 1792000000, "next_open_ts": null,
+            "is_pre_open": false, "next_pre_open_ts": 1792003600, "pre_open": null
+        });
+        let schedule = serde_json::from_value::<MarginMarket>(fixture.clone())
+            .unwrap()
+            .schedule
+            .unwrap();
+        assert!(!schedule.is_pre_open);
+        assert_eq!(schedule.next_pre_open_ts, Some(1792003600));
+        assert!(schedule.pre_open.is_none());
+
+        // Pre-rollout shape: none of the pre-open keys.
+        fixture["schedule"] =
+            serde_json::json!({"is_open": true, "next_close_ts": 1, "next_open_ts": null});
+        let schedule = serde_json::from_value::<MarginMarket>(fixture.clone())
+            .unwrap()
+            .schedule
+            .unwrap();
+        assert!(!schedule.is_pre_open);
+        assert!(schedule.next_pre_open_ts.is_none() && schedule.pre_open.is_none());
+
+        // A present session must carry all four published fields.
+        fixture["schedule"]["pre_open"] = serde_json::json!({"start_ts": 1, "end_ts": 2});
+        assert!(serde_json::from_value::<MarginMarket>(fixture).is_err());
+    }
+
+    #[test]
+    fn margin_status_and_subaccount_type_cover_published_and_future_values() {
+        for (wire, expected) in [
+            ("inactive", MarginMarketStatus::Inactive),
+            ("active", MarginMarketStatus::Active),
+            ("finalized", MarginMarketStatus::Finalized),
+            ("some_future_status", MarginMarketStatus::Unknown),
+        ] {
+            let parsed: MarginMarketStatus =
+                serde_json::from_value(serde_json::json!(wire)).unwrap();
+            assert_eq!(
+                std::mem::discriminant(&parsed),
+                std::mem::discriminant(&expected)
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(MarginMarketStatus::Finalized).unwrap(),
+            "finalized"
+        );
+        for (wire, expected) in [
+            ("cross", MarginSubaccountType::Cross),
+            ("isolated", MarginSubaccountType::Isolated),
+            ("auto_rebalance", MarginSubaccountType::AutoRebalance),
+            ("managed_isolated", MarginSubaccountType::ManagedIsolated),
+            ("swaps", MarginSubaccountType::Swaps),
+            ("some_future_type", MarginSubaccountType::Unknown),
+        ] {
+            let parsed: MarginSubaccountType =
+                serde_json::from_value(serde_json::json!(wire)).unwrap();
+            assert_eq!(
+                std::mem::discriminant(&parsed),
+                std::mem::discriminant(&expected)
+            );
+        }
+    }
+
+    #[test]
+    fn margin_markets_query_joins_tickers_and_rejects_invalid_filters() {
+        let params = GetMarginMarketsParams {
+            status: Some(MarginMarketStatus::Active),
+            tickers: Some(vec!["KXBTCPERP".into(), "KXETHPERP".into()]),
+        };
+        let query = margin_markets_query(&params).unwrap();
+        assert_eq!(
+            serde_json::to_value(&query).unwrap(),
+            serde_json::json!({"status":"active","tickers":"KXBTCPERP,KXETHPERP"})
+        );
+        let params = GetMarginMarketsParams::default();
+        let empty = margin_markets_query(&params).unwrap();
+        assert_eq!(serde_json::to_value(&empty).unwrap(), serde_json::json!({}));
+        for bad in [
+            GetMarginMarketsParams {
+                status: Some(MarginMarketStatus::Unknown),
+                tickers: None,
+            },
+            GetMarginMarketsParams {
+                status: None,
+                tickers: Some(vec![]),
+            },
+            GetMarginMarketsParams {
+                status: None,
+                tickers: Some(vec!["A,B".into()]),
+            },
+            GetMarginMarketsParams {
+                status: None,
+                tickers: Some(vec!["T".to_string(); 101]),
+            },
+        ] {
+            assert!(margin_markets_query(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn margin_order_trade_and_balance_optional_fields() {
+        let mut order = serde_json::json!({
+            "order_id": "o", "user_id": "u", "client_order_id": "c", "ticker": "T",
+            "side": "bid", "price": "1.00", "fill_count": "0", "remaining_count": "1",
+            "last_update_reason": ""
+        });
+        let parsed: MarginOrder = serde_json::from_value(order.clone()).unwrap();
+        assert_eq!(parsed.subaccount, None);
+        order["subaccount"] = 0.into();
+        let parsed: MarginOrder = serde_json::from_value(order).unwrap();
+        assert_eq!(parsed.subaccount, Some(0));
+
+        let mut trade = serde_json::json!({
+            "trade_id": "t", "ticker": "T", "count": "1", "price": "1.00",
+            "created_time": "2026-12-01T00:00:00Z", "taker_side": "ask",
+            "is_block_trade": true
+        });
+        let parsed: MarginTrade = serde_json::from_value(trade.clone()).unwrap();
+        assert_eq!(parsed.is_block_trade, Some(true));
+        trade.as_object_mut().unwrap().remove("is_block_trade");
+        let parsed: MarginTrade = serde_json::from_value(trade).unwrap();
+        assert_eq!(parsed.is_block_trade, None);
+        let query = serde_json::to_value(GetMarginTradesParams {
+            is_block_trade: Some(false),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(query, serde_json::json!({"is_block_trade": false}));
+
+        let balance = serde_json::json!({"subaccount_balances": [{
+            "subaccount": 3, "subaccount_type": "swaps", "position_value": "0",
+            "account_equity": "1", "maintenance_margin": "0", "initial_margin": "0",
+            "resting_orders_margin": "0", "available_balance": "1"
+        }]});
+        let restricted: GetMarginBalanceResponse = serde_json::from_value(balance.clone()).unwrap();
+        assert_eq!(restricted.settled_funds, None);
+        assert!(matches!(
+            restricted.subaccount_balances[0].subaccount_type,
+            MarginSubaccountType::Swaps
+        ));
+        let mut full = balance;
+        full["settled_funds"] = "12.3400".into();
+        let full: GetMarginBalanceResponse = serde_json::from_value(full).unwrap();
+        assert_eq!(full.settled_funds.as_deref(), Some("12.3400"));
+    }
+
+    #[test]
+    fn candlestick_ask_values_are_required_but_nullable() {
+        let mut candle = serde_json::json!({
+            "end_period_ts": 1,
+            "bid": {"open": "1", "low": "1", "high": "1", "close": "1"},
+            "ask": {"open": null, "low": null, "high": "2", "close": null},
+            "price": {"open": null, "low": null, "high": null, "close": null,
+                      "mean": null, "previous": null},
+            "volume": "0", "volume_notional_value_dollars": "0",
+            "open_interest": "0", "open_interest_notional_value_dollars": "0"
+        });
+        let parsed: MarginMarketCandlestick = serde_json::from_value(candle.clone()).unwrap();
+        assert_eq!(parsed.ask.open, None);
+        assert_eq!(parsed.ask.high.as_deref(), Some("2"));
+        candle["ask"].as_object_mut().unwrap().remove("close");
+        assert!(serde_json::from_value::<MarginMarketCandlestick>(candle).is_err());
     }
 }

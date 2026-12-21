@@ -188,5 +188,20 @@ mod tests {
             serde_json::to_value(MarginChannel::MarketLifecycleV2).unwrap(),
             "market_lifecycle_v2"
         );
+        assert_eq!(
+            serde_json::to_value(MarginChannel::ExchangeStatus).unwrap(),
+            "exchange_status"
+        );
+        assert!(
+            validate_subscription(&MarginSubscribeParams {
+                channels: vec![MarginChannel::ExchangeStatus],
+                market_ticker: None,
+                market_tickers: None,
+                send_initial_snapshot: None,
+                skip_ticker_ack: None,
+                update_interval_ms: None,
+            })
+            .is_ok()
+        );
     }
 }
