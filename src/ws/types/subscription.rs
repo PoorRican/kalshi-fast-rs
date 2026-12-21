@@ -119,9 +119,32 @@ pub struct WsUpdateSubscriptionParamsV2 {
     pub index_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub underlying_tickers: Option<Vec<String>>,
+    /// eBattle match IDs (Kalshi milestone IDs) to add or remove. Required for
+    /// the `subscribe_matches` / `unsubscribe_matches` actions; use `["all"]`
+    /// to select every match.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_ids: Option<Vec<String>>,
 }
 
 impl WsUpdateSubscriptionParamsV2 {
+    /// Params for `action` with no targets set; fill in `sid` and the
+    /// fields the action needs.
+    pub fn new(action: WsUpdateAction) -> Self {
+        Self {
+            action,
+            sid: None,
+            sids: None,
+            market_ticker: None,
+            market_tickers: None,
+            market_id: None,
+            market_ids: None,
+            send_initial_snapshot: None,
+            index_ids: None,
+            underlying_tickers: None,
+            match_ids: None,
+        }
+    }
+
     pub fn target_sid(&self) -> Option<u64> {
         self.sid.or_else(|| {
             self.sids
@@ -149,6 +172,18 @@ pub enum WsUpdateAction {
     UnsubscribeUnderlyings,
     /// List recently observed Pyth underlyings without modifying the subscription.
     UnderlyingList,
+    /// Add eBattle matches to an `ebattle_scores` subscription.
+    ///
+    /// The published `subscribe` command takes no match filter, so match
+    /// selections are not folded into the tracked subscription: after a
+    /// reconnect the channel is resubscribed empty and this action must be
+    /// sent again.
+    SubscribeMatches,
+    /// Remove eBattle matches from an `ebattle_scores` subscription.
+    UnsubscribeMatches,
+    /// List eBattle match IDs seen within the past two hours without modifying
+    /// the subscription.
+    Matchlist,
 }
 
 impl WsUpdateAction {
@@ -167,6 +202,14 @@ impl WsUpdateAction {
         matches!(
             self,
             Self::SubscribeUnderlyings | Self::UnsubscribeUnderlyings | Self::UnderlyingList
+        )
+    }
+
+    /// Whether this action operates on eBattle match IDs.
+    pub fn is_match_action(self) -> bool {
+        matches!(
+            self,
+            Self::SubscribeMatches | Self::UnsubscribeMatches | Self::Matchlist
         )
     }
 }
@@ -210,6 +253,40 @@ pub(crate) fn validate_update(params: &WsUpdateSubscriptionParamsV2) -> Result<(
         .underlying_tickers
         .as_ref()
         .is_some_and(|v| !v.is_empty());
+
+    if params.action.is_match_action() {
+        if params.market_ticker.is_some()
+            || params.market_tickers.is_some()
+            || params.market_id.is_some()
+            || params.market_ids.is_some()
+            || params.index_ids.is_some()
+            || params.underlying_tickers.is_some()
+        {
+            return Err(KalshiError::InvalidParams(
+                "update_subscription: match actions do not support market, index or underlying targets"
+                    .to_string(),
+            ));
+        }
+        if params.sid.is_none() {
+            return Err(KalshiError::InvalidParams(
+                "update_subscription: match actions require sid".to_string(),
+            ));
+        }
+        if matches!(
+            params.action,
+            WsUpdateAction::SubscribeMatches | WsUpdateAction::UnsubscribeMatches
+        ) && !params.match_ids.as_ref().is_some_and(|v| !v.is_empty())
+        {
+            return Err(KalshiError::InvalidParams(
+                "update_subscription: subscribe_matches/unsubscribe_matches require match_ids"
+                    .to_string(),
+            ));
+        }
+    } else if params.match_ids.is_some() {
+        return Err(KalshiError::InvalidParams(
+            "update_subscription: match_ids requires a match action".to_string(),
+        ));
+    }
 
     if params.action.is_underlying_action() {
         if params.market_ticker.is_some()
@@ -517,6 +594,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&both).is_err());
 
@@ -531,6 +609,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&multi).is_err());
 
@@ -545,6 +624,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&valid).is_ok());
     }
@@ -562,6 +642,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_err());
     }
@@ -579,6 +660,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_err());
     }
@@ -596,6 +678,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_ok());
     }
@@ -613,6 +696,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&missing).is_err());
 
@@ -627,6 +711,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&ok).is_ok());
     }
@@ -644,6 +729,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_ok());
     }
@@ -661,6 +747,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_err());
     }
@@ -678,6 +765,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         assert!(validate_update(&params).is_err());
     }
@@ -700,6 +788,48 @@ mod tests {
         };
         assert!(validate_subscription(&params).is_err());
     }
+    #[test]
+    fn ebattle_match_actions_enforce_documented_target_combinations() {
+        let mut add = WsUpdateSubscriptionParamsV2::new(WsUpdateAction::SubscribeMatches);
+        add.sid = Some(1);
+        assert!(validate_update(&add).is_err(), "match_ids required");
+        add.match_ids = Some(vec!["all".into()]);
+        assert!(validate_update(&add).is_ok());
+        assert_eq!(
+            serde_json::to_value(&add).unwrap(),
+            serde_json::json!({"action":"subscribe_matches","sid":1,"match_ids":["all"]})
+        );
+
+        let mut remove = WsUpdateSubscriptionParamsV2::new(WsUpdateAction::UnsubscribeMatches);
+        remove.sid = Some(1);
+        remove.match_ids = Some(vec![]);
+        assert!(validate_update(&remove).is_err(), "empty match_ids");
+
+        let mut list = WsUpdateSubscriptionParamsV2::new(WsUpdateAction::Matchlist);
+        list.sid = Some(1);
+        assert!(validate_update(&list).is_ok());
+        assert_eq!(
+            serde_json::to_value(&list).unwrap(),
+            serde_json::json!({"action":"matchlist","sid":1})
+        );
+        list.market_tickers = Some(vec!["M".into()]);
+        assert!(validate_update(&list).is_err(), "no market targets");
+
+        // The eBattle command schema publishes `sid` only, not `sids`.
+        let mut by_sids = WsUpdateSubscriptionParamsV2::new(WsUpdateAction::Matchlist);
+        by_sids.sids = Some(vec![1]);
+        assert!(validate_update(&by_sids).is_err());
+
+        let mut stray = WsUpdateSubscriptionParamsV2::new(WsUpdateAction::AddMarkets);
+        stray.sid = Some(1);
+        stray.market_tickers = Some(vec!["M".into()]);
+        stray.match_ids = Some(vec!["all".into()]);
+        assert!(
+            validate_update(&stray).is_err(),
+            "match_ids needs a match action"
+        );
+    }
+
     #[test]
     fn pyth_actions_enforce_documented_target_combinations() {
         let decode = |value| serde_json::from_value::<WsUpdateSubscriptionParamsV2>(value).unwrap();

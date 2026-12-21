@@ -20,6 +20,12 @@ pub enum WsChannelV2 {
     #[serde(rename = "cfbenchmarks_value_5hz")]
     CfbenchmarksValue5hz,
     PythValue,
+    /// Lifecycle of on-request cover markets (tickers starting with `KXRFQ`),
+    /// which `market_lifecycle_v2` leaves out. Takes no market filters.
+    CoverMarketLifecycle,
+    /// Live eSoccer/eFootball and eBasketball scores. A new subscription is
+    /// empty until `subscribe_matches` is sent via `update_subscription`.
+    EbattleScores,
 }
 impl WsChannelV2 {
     pub fn as_str(self) -> &'static str {
@@ -37,6 +43,8 @@ impl WsChannelV2 {
             Self::CfbenchmarksValue => "cfbenchmarks_value",
             Self::CfbenchmarksValue5hz => "cfbenchmarks_value_5hz",
             Self::PythValue => "pyth_value",
+            Self::CoverMarketLifecycle => "cover_market_lifecycle",
+            Self::EbattleScores => "ebattle_scores",
         }
     }
 
@@ -52,6 +60,7 @@ impl WsChannelV2 {
                 | Self::CfbenchmarksValue
                 | Self::CfbenchmarksValue5hz
                 | Self::PythValue
+                | Self::EbattleScores
         )
     }
 }
@@ -87,5 +96,17 @@ mod tests {
         assert!(!WsChannelV2::Ticker.is_private());
         assert!(!WsChannelV2::Trade.is_private());
         assert!(!WsChannelV2::MarketLifecycleV2.is_private());
+        assert!(!WsChannelV2::CoverMarketLifecycle.is_private());
+        assert!(WsChannelV2::EbattleScores.is_private());
+        for (channel, name) in [
+            (WsChannelV2::CoverMarketLifecycle, "cover_market_lifecycle"),
+            (WsChannelV2::EbattleScores, "ebattle_scores"),
+        ] {
+            assert_eq!(channel.as_str(), name);
+            assert_eq!(
+                serde_json::to_string(&channel).unwrap(),
+                format!("\"{name}\"")
+            );
+        }
     }
 }

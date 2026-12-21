@@ -447,3 +447,190 @@ fn escaped_control_filter_strings_remain_decodable() {
         other => panic!("expected filters, got {other:?}"),
     }
 }
+
+/// Message types added by the 2026-12 AsyncAPI snapshot, replayed from the
+/// published examples (the eBattle payloads have no published example and
+/// follow the schema's required fields).
+#[test]
+fn december_2026_lifecycle_cover_and_ebattle_frames_dispatch_in_all_decode_paths() {
+    use kalshi_fast::{WsDataMessageV2, WsMarketLifecycleEventType};
+
+    let cases = [
+        (
+            "event_finalized",
+            r#"{"event_ticker":"KXBTCD-26MAY2018","finalized_ts":1669149841}"#,
+        ),
+        (
+            "milestone_updated",
+            r#"{"milestone_id":"39e357c5-c153-5faf-89a2-59d1bb1edd72","last_updated_ts_us":1796140552100001,"milestone":{"id":"39e357c5-c153-5faf-89a2-59d1bb1edd72","category":"Sports","type":"football_game","start_date":"2026-12-05T18:00:00Z","related_event_tickers":["KXNCAAFGAME-26DEC05TTUTAH"],"primary_event_tickers":["KXNCAAFGAME-26DEC05TTUTAH"],"title":"Texas Tech at Utah","notification_message":"Game starts soon","details":{"home_team_id":"721c6368-9a6a-47f1-8fdb-302f25594b6e","away_team_id":"8c2bb3a9-6c76-47f6-8ccb-eef514f2d166"},"source_ids":{},"last_updated_ts":"2026-12-01T15:55:52.100001Z"}}"#,
+        ),
+        (
+            "cover_market_lifecycle",
+            r#"{"market_ticker":"KXRFQRAINHOURS-35242N101831W-26DEC0106Z-12H-G0","determination_ts":1796155200,"result":"no","settlement_value":"0.0000","event_type":"determined"}"#,
+        ),
+        (
+            "ebattle_scores",
+            r#"{"event_id":"evt-1","match_id":"39e357c5-c153-5faf-89a2-59d1bb1edd72","received_at":1796140552692,"data":"{\"game\":\"esoccer\",\"status\":\"live\",\"home_score\":1,\"away_score\":0,\"live_data_delayed\":false}"}"#,
+        ),
+        (
+            "ebattle_scores_matchlist",
+            r#"{"match_ids":["39e357c5-c153-5faf-89a2-59d1bb1edd72"]}"#,
+        ),
+    ];
+
+    for (event, payload) in cases {
+        let frame = format!(
+            r#"{{"type":"{event}","sid":5,"seq":11,"sending_ts_ms":1796140552692,"msg":{payload}}}"#
+        );
+        let owned = WsMessageV2::from_bytes(frame.as_bytes()).unwrap();
+        let borrowed = WsMessageRef::from_bytes(frame.as_bytes()).unwrap();
+        let owned_env: WsEnvelope = serde_json::from_str(&frame).unwrap();
+        let borrowed_env: WsEnvelopeRef<'_> = serde_json::from_str(&frame).unwrap();
+        let messages = [
+            owned,
+            borrowed.into_owned().unwrap(),
+            owned_env.into_message().unwrap(),
+            borrowed_env.into_message().unwrap().into_owned().unwrap(),
+        ];
+        for message in messages {
+            assert_eq!(message.subscription_id(), Some(5));
+            assert_eq!(message.sequence(), Some(11));
+            assert_eq!(message.sending_ts_ms(), Some(1796140552692));
+            let WsMessageV2::Data(data) = message else {
+                panic!("expected data message for {event}");
+            };
+            match (event, data) {
+                ("event_finalized", WsDataMessageV2::EventFinalized { msg, .. }) => {
+                    assert_eq!(msg.event_ticker, "KXBTCD-26MAY2018");
+                    assert_eq!(msg.finalized_ts, 1669149841);
+                }
+                ("milestone_updated", WsDataMessageV2::MilestoneUpdated { msg, .. }) => {
+                    assert_eq!(msg.milestone_id, "39e357c5-c153-5faf-89a2-59d1bb1edd72");
+                    assert_eq!(msg.last_updated_ts_us, 1796140552100001);
+                    assert_eq!(msg.milestone["title"], "Texas Tech at Utah");
+                    assert_eq!(
+                        msg.milestone["details"]["home_team_id"],
+                        "721c6368-9a6a-47f1-8fdb-302f25594b6e"
+                    );
+                }
+                ("cover_market_lifecycle", WsDataMessageV2::CoverMarketLifecycle { msg, .. }) => {
+                    assert!(msg.market_ticker.starts_with("KXRFQ"));
+                    assert_eq!(msg.event_type, WsMarketLifecycleEventType::Determined);
+                    assert_eq!(msg.determination_ts, Some(1796155200));
+                    assert_eq!(msg.result.as_deref(), Some("no"));
+                    assert_eq!(msg.settlement_value.as_deref(), Some("0.0000"));
+                    assert!(msg.additional_metadata.is_none());
+                }
+                ("ebattle_scores", WsDataMessageV2::EbattleScores { msg, .. }) => {
+                    assert_eq!(msg.event_id, "evt-1");
+                    assert_eq!(msg.received_at, 1796140552692);
+                    let state: Value = serde_json::from_str(&msg.data).unwrap();
+                    assert_eq!(state["home_score"], 1);
+                    assert_eq!(state["live_data_delayed"], false);
+                }
+                (
+                    "ebattle_scores_matchlist",
+                    WsDataMessageV2::EbattleScoresMatchlist { msg, .. },
+                ) => {
+                    assert_eq!(msg.match_ids, ["39e357c5-c153-5faf-89a2-59d1bb1edd72"]);
+                }
+                (event, other) => panic!("{event} dispatched to {other:?}"),
+            }
+        }
+    }
+
+    // Required fields stay required in every decode path.
+    for frame in [
+        r#"{"type":"event_finalized","sid":5,"seq":1,"msg":{"event_ticker":"E"}}"#,
+        r#"{"type":"milestone_updated","sid":5,"seq":1,"msg":{"milestone_id":"m","last_updated_ts_us":1}}"#,
+        r#"{"type":"cover_market_lifecycle","sid":5,"seq":1,"msg":{"event_type":"created"}}"#,
+        r#"{"type":"ebattle_scores","sid":5,"seq":1,"msg":{"event_id":"e","match_id":"m","received_at":1}}"#,
+        r#"{"type":"ebattle_scores_matchlist","sid":5,"seq":1,"msg":{}}"#,
+    ] {
+        assert!(
+            WsMessageV2::from_bytes(frame.as_bytes()).is_err(),
+            "{frame}"
+        );
+        assert!(
+            WsMessageRef::from_bytes(frame.as_bytes()).is_err(),
+            "{frame}"
+        );
+    }
+}
+
+#[test]
+fn ebattle_match_filter_ack_and_allowed_leg_misses_decode_owned_and_borrowed() {
+    use kalshi_fast::{WsCommunications, WsDataMessageV2};
+
+    let ack =
+        br#"{"type":"ok","id":2,"sid":1,"seq":3,"sending_ts_ms":4,"msg":{"match_ids":["all"]}}"#;
+    for message in [
+        WsMessageV2::from_bytes(ack).unwrap(),
+        WsMessageRef::from_bytes(ack).unwrap().into_owned().unwrap(),
+    ] {
+        match message {
+            WsMessageV2::Ok { id, msg, .. } => {
+                assert_eq!(id, Some(2));
+                assert_eq!(msg.unwrap().match_ids.unwrap(), ["all"]);
+            }
+            other => panic!("expected ok ack, got {other:?}"),
+        }
+    }
+
+    // Published `mveRfqCreatedNotification` and `rfqBatchCreatedNotification` examples.
+    let rfq = br#"{"type":"rfq_created","sid":15,"seq":11,"sending_ts_ms":1669149841234,"msg":{"allowed_leg_misses":0,"created_ts":"2024-12-01T10:00:00Z","creator_id":"43fc3733603f4830a8c3b2986011a5f78d67b03b473dbfd3a3847abd85b63a51","event_ticker":"KXMVE-24DEC-EVENT","id":"rfq_456","market_ticker":"KXMVE-24DEC-COMBO","mve_collection_ticker":"KXMVE-24DEC","mve_selected_legs":[{"event_ticker":"KXEVENTA-24DEC","market_ticker":"KXEVENTA-24DEC-YES","side":"yes","yes_settlement_value_dollars":"1.0000"},{"event_ticker":"KXEVENTB-24DEC","market_ticker":"KXEVENTB-24DEC-YES","side":"no"}],"target_cost_dollars":"100.0000"}}"#;
+    let plain_rfq = br#"{"type":"rfq_created","sid":15,"seq":11,"msg":{"contracts_fp":"100.00","created_ts":"2024-12-01T10:00:00Z","creator_id":"c","event_ticker":"FED-23DEC","id":"rfq_123","market_ticker":"FED-23DEC-T3.00"}}"#;
+    let batch = br#"{"type":"rfq_batch_created","sid":15,"seq":16,"sending_ts_ms":1669149841234,"msg":{"allowed_leg_misses":0,"created_ts":"2024-12-01T10:00:00Z","creator_id":"c","id":"rfq_batch_123","legs":[{"event_ticker":"KXEVENTA-24DEC","market_ticker":"KXEVENTA-24DEC-YES","side":"yes"}],"rfqs":[{"event_ticker":"KXMVE-24DEC-EVENT-AB","id":"rfq_456","leg_indices":[0],"market_ticker":"KXMVE-24DEC-COMBO-AB","mve_collection_ticker":"KXMVE-24DEC","target_cost_dollars":"5.0000"}]}}"#;
+    for (frame, expected) in [
+        (rfq.as_slice(), Some(0)),
+        (plain_rfq.as_slice(), None),
+        (batch.as_slice(), Some(0)),
+    ] {
+        for message in [
+            WsMessageV2::from_bytes(frame).unwrap(),
+            WsMessageRef::from_bytes(frame)
+                .unwrap()
+                .into_owned()
+                .unwrap(),
+        ] {
+            match message {
+                WsMessageV2::Data(WsDataMessageV2::Communications { msg, .. }) => match msg {
+                    WsCommunications::RfqCreated(msg) => {
+                        assert_eq!(msg.allowed_leg_misses, expected)
+                    }
+                    WsCommunications::RfqBatchCreated(msg) => {
+                        assert_eq!(msg.allowed_leg_misses, expected)
+                    }
+                    other => panic!("unexpected communications message {other:?}"),
+                },
+                other => panic!("expected communications message, got {other:?}"),
+            }
+        }
+    }
+}
+
+/// 2026-11-19: a snapshot for a market with no recorded change can carry an
+/// empty `market_id` and `clock` 0; identify such markets by ticker.
+#[test]
+fn orderbook_snapshot_accepts_empty_market_id_and_zero_clock() {
+    use kalshi_fast::WsDataMessageV2;
+
+    let frame = br#"{"type":"orderbook_snapshot","sid":2,"seq":1,"msg":{"market_ticker":"KXNEW-26DEC31-T1","market_id":"","clock":0}}"#;
+    for message in [
+        WsMessageV2::from_bytes(frame).unwrap(),
+        WsMessageRef::from_bytes(frame)
+            .unwrap()
+            .into_owned()
+            .unwrap(),
+    ] {
+        match message {
+            WsMessageV2::Data(WsDataMessageV2::OrderbookSnapshot { msg, .. }) => {
+                assert_eq!(msg.market_ticker, "KXNEW-26DEC31-T1");
+                assert_eq!(msg.market_id, "");
+                assert_eq!(msg.clock, Some(0));
+                assert!(msg.yes_dollars_fp.is_empty() && msg.no_dollars_fp.is_empty());
+            }
+            other => panic!("expected orderbook snapshot, got {other:?}"),
+        }
+    }
+}

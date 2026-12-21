@@ -27,6 +27,8 @@
 //! | [`WsChannelV2::CfbenchmarksValue`] | Yes | CF Benchmarks reference rates |
 //! | [`WsChannelV2::CfbenchmarksValue5hz`] | Yes | CF Benchmarks high-frequency reference rates |
 //! | [`WsChannelV2::PythValue`] | Yes | Pyth underlying values |
+//! | [`WsChannelV2::CoverMarketLifecycle`] | No | Lifecycle of on-request cover (`KXRFQ`) markets |
+//! | [`WsChannelV2::EbattleScores`] | Yes | Live eBattle scores (select matches with `subscribe_matches`) |
 //!
 //! # Quick Start — Public Ticker
 //!

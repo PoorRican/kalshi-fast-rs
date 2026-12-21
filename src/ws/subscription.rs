@@ -232,6 +232,7 @@ mod tests {
             send_initial_snapshot: Some(true),
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&update);
 
@@ -277,6 +278,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&update);
 
@@ -305,6 +307,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&update);
 
@@ -333,6 +336,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["ETHUSD_RR".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&add);
         let updated = tracker.active.get(&7).unwrap();
@@ -351,6 +355,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: Some(vec!["BRTI".to_string()]),
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.apply_update(&remove);
         let updated = tracker.active.get(&7).unwrap();
@@ -380,6 +385,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.record_update_cmd(99, update);
 
@@ -418,6 +424,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.record_update_cmd(99, update);
         tracker.drop_pending_update(99);
@@ -483,6 +490,7 @@ mod tests {
                 send_initial_snapshot: None,
                 index_ids: None,
                 underlying_tickers: None,
+                match_ids: None,
             },
         );
         tracker.record_unsubscribe_cmd(88, vec![20]);
@@ -520,6 +528,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         tracker.record_update_cmd(99, update);
         assert_eq!(tracker.pending_updates.len(), 1);
@@ -554,6 +563,7 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         };
         let mut indexlist = update.clone();
         indexlist.action = WsUpdateAction::Indexlist;
@@ -619,7 +629,40 @@ mod tests {
             send_initial_snapshot: None,
             index_ids: None,
             underlying_tickers: None,
+            match_ids: None,
         }
+    }
+
+    /// The published `subscribe` command has no eBattle match filter, so
+    /// match selections cannot be replayed by a resubscribe and are not tracked.
+    #[test]
+    fn ebattle_match_updates_are_not_folded_into_replayed_subscribe() {
+        let mut tracker = SubscriptionTracker::default();
+        tracker.active.insert(
+            4,
+            WsSubscriptionParamsV2 {
+                channels: vec![WsChannelV2::EbattleScores],
+                ..Default::default()
+            },
+        );
+        for action in [
+            WsUpdateAction::SubscribeMatches,
+            WsUpdateAction::UnsubscribeMatches,
+            WsUpdateAction::Matchlist,
+        ] {
+            let mut params = update(action, 4);
+            if action != WsUpdateAction::Matchlist {
+                params.match_ids = Some(vec!["all".into()]);
+            }
+            assert!(!EventContractProtocol::records_update(&params));
+            tracker.apply_update(&params);
+        }
+        let replay = tracker.prepare_resubscribe();
+        assert_eq!(replay.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&replay[0]).unwrap(),
+            serde_json::json!({"channels":["ebattle_scores"]})
+        );
     }
 
     #[test]
