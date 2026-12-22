@@ -144,6 +144,8 @@ pub struct GetEventParams {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetEventResponse {
     pub event: EventData,
+    /// Top-level markets; still returned unless nested or excluded.
+    #[deprecated(note = "request with_nested_markets and read event.markets")]
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub markets: Vec<Market>,
     #[serde(default, flatten)]

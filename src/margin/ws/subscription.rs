@@ -188,5 +188,9 @@ mod tests {
             serde_json::to_value(MarginChannel::MarketLifecycleV2).unwrap(),
             "market_lifecycle_v2"
         );
+        assert_eq!(
+            serde_json::to_value(MarginChannel::ExchangeStatus).unwrap(),
+            "exchange_status"
+        );
     }
 }

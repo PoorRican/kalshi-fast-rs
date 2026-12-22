@@ -22,6 +22,7 @@ pub enum MarginDataMessage {
     OrderbookSnapshot(MarginEnvelope<OrderbookSnapshotMsg>),
     CorporateActionsDelta(MarginEnvelope<CorporateActionsDeltaMsg>),
     MarketLifecycleV2(MarginEnvelope<MarketLifecycleV2Msg>),
+    ExchangeStatus(MarginEnvelope<ExchangeStatusMsg>),
     // -- control messages ----------------------------------------------------
     Subscribed {
         id: Option<u64>,
@@ -109,6 +110,7 @@ impl MarginDataMessage {
             Self::OrderbookSnapshot(e) => e.sending_ts_ms,
             Self::CorporateActionsDelta(e) => e.sending_ts_ms,
             Self::MarketLifecycleV2(e) => e.sending_ts_ms,
+            Self::ExchangeStatus(e) => e.sending_ts_ms,
             Self::Subscribed { sending_ts_ms, .. }
             | Self::Unsubscribed { sending_ts_ms, .. }
             | Self::Ok { sending_ts_ms, .. }
@@ -143,6 +145,8 @@ enum MarginWireMessage {
     CorporateActionsDelta(SequencedMarginEnvelope<CorporateActionsDeltaMsg>),
     #[serde(rename = "market_lifecycle_v2")]
     MarketLifecycleV2(SequencedMarginEnvelope<MarketLifecycleV2Msg>),
+    #[serde(rename = "exchange_status")]
+    ExchangeStatus(SequencedMarginEnvelope<ExchangeStatusMsg>),
     #[serde(rename = "subscribed")]
     Subscribed {
         id: Option<u64>,
@@ -195,6 +199,7 @@ impl From<MarginWireMessage> for MarginDataMessage {
             MarginWireMessage::OrderGroupUpdates(e) => Self::OrderGroupUpdates(e.into()),
             MarginWireMessage::CorporateActionsDelta(e) => Self::CorporateActionsDelta(e.into()),
             MarginWireMessage::MarketLifecycleV2(e) => Self::MarketLifecycleV2(e.into()),
+            MarginWireMessage::ExchangeStatus(e) => Self::ExchangeStatus(e.into()),
             MarginWireMessage::Subscribed {
                 id,
                 sid,
@@ -374,6 +379,8 @@ pub enum MarginLastUpdateReason {
     Trade,
     PostOnlyCrossCancel,
     ReduceOnlyCancel,
+    /// Canceled because the order fell outside the overnight price band.
+    SettlementBoundsCancel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -654,7 +661,36 @@ pub enum MarginMarketLifecycleEventType {
 pub struct MarketLifecycleV2Msg {
     pub market_ticker: String,
     pub event_type: MarginMarketLifecycleEventType,
+    /// True while the market is halted or outside its trading hours.
     pub is_deactivated: bool,
+    /// Whether pre-open order rules apply. The schema requires it, but
+    /// pre-open sessions were not live at the validated snapshot, so an
+    /// omitted flag decodes as `false`.
+    #[serde(default)]
+    pub is_pre_open: bool,
+    /// The session's bounds while `is_pre_open` is true.
+    #[serde(default)]
+    pub pre_open: Option<MarginLifecyclePreOpen>,
+}
+
+/// Pre-open session bounds in Unix milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct MarginLifecyclePreOpen {
+    pub start_ts_ms: i64,
+    pub end_ts_ms: i64,
+}
+
+/// Exchange-wide status change (type: "exchange_status").
+///
+/// Trading messages carry `trading_active`; exchange status messages carry
+/// `exchange_active`. Trading is open exchange-wide only while both are true.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ExchangeStatusMsg {
+    #[serde(default)]
+    pub exchange_active: Option<bool>,
+    #[serde(default)]
+    pub trading_active: Option<bool>,
+    pub ts_ms: i64,
 }
 
 #[cfg(test)]
@@ -1147,5 +1183,35 @@ mod tests {
         assert_eq!(e.id, Some(7));
         assert_eq!(e.msg.bid, None);
         assert_eq!(e.msg.ask, None);
+    }
+
+    #[test]
+    fn exchange_status_and_pre_open_lifecycle_examples_parse() {
+        let MarginDataMessage::ExchangeStatus(e) = parse(
+            br#"{"type":"exchange_status","sending_ts_ms":1733047200123,"sid":3,"seq":1,"msg":{"trading_active":false,"ts_ms":1733047200000}}"#,
+        ) else {
+            panic!("expected exchange_status");
+        };
+        assert_eq!(e.msg.trading_active, Some(false));
+        assert_eq!(e.msg.exchange_active, None);
+        assert_eq!(e.msg.ts_ms, 1733047200000);
+
+        let MarginDataMessage::MarketLifecycleV2(e) = parse(
+            br#"{"type":"market_lifecycle_v2","sending_ts_ms":1792000840150,"sid":13,"seq":5,"msg":{"market_ticker":"KXNVDAPERP","event_type":"deactivated","is_deactivated":true,"is_pre_open":true,"pre_open":{"start_ts_ms":1792000840000,"end_ts_ms":1792000900000}}}"#,
+        ) else {
+            panic!("expected market_lifecycle_v2");
+        };
+        assert!(e.msg.is_deactivated && e.msg.is_pre_open);
+        assert_eq!(
+            e.msg.pre_open,
+            Some(MarginLifecyclePreOpen {
+                start_ts_ms: 1792000840000,
+                end_ts_ms: 1792000900000
+            })
+        );
+
+        let reason: MarginLastUpdateReason =
+            serde_json::from_str(r#""SettlementBoundsCancel""#).unwrap();
+        assert_eq!(reason, MarginLastUpdateReason::SettlementBoundsCancel);
     }
 }

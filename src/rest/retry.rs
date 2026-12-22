@@ -67,13 +67,30 @@ pub(crate) fn build_http_error(
     status: reqwest::StatusCode,
     bytes: &[u8],
     request_id: Option<String>,
+    retry_after: Option<Duration>,
 ) -> KalshiError {
+    KalshiError::Http {
+        status,
+        api_error: parse_api_error(bytes),
+        raw_body: String::from_utf8_lossy(bytes).to_string(),
+        request_id,
+        retry_after,
+    }
+}
+
+/// Parses the three published error bodies: the error object under `error`,
+/// the error object at the top level, and a top-level `msg` alone (mapped to
+/// `message`). The kind of mistake does not determine which body is returned.
+pub(crate) fn parse_api_error(bytes: &[u8]) -> Option<ErrorResponse> {
     #[derive(serde::Deserialize, serde::Serialize)]
     struct WrappedErrorBody {
         error: ErrorResponse,
     }
+    #[derive(serde::Deserialize)]
+    struct MsgOnlyBody {
+        msg: String,
+    }
 
-    let raw_body = String::from_utf8_lossy(bytes).to_string();
     let normalize = |error: ErrorResponse| {
         if error.code.is_some() || error.message.is_some() || error.details.is_some() {
             Some(error)
@@ -81,20 +98,45 @@ pub(crate) fn build_http_error(
             None
         }
     };
-    let api_error = serde_json::from_slice::<WrappedErrorBody>(bytes)
+    serde_json::from_slice::<WrappedErrorBody>(bytes)
         .ok()
         .and_then(|wrapped| normalize(wrapped.error))
         .or_else(|| {
             serde_json::from_slice::<ErrorResponse>(bytes)
                 .ok()
                 .and_then(normalize)
-        });
-    KalshiError::Http {
-        status,
-        api_error,
-        raw_body,
-        request_id,
+        })
+        .or_else(|| {
+            serde_json::from_slice::<MsgOnlyBody>(bytes)
+                .ok()
+                .map(|body| ErrorResponse {
+                    code: None,
+                    message: Some(body.msg),
+                    details: None,
+                })
+        })
+}
+
+/// `429` codes that report a resource limit rather than request-rate
+/// limiting: retrying does not help until the resource frees up.
+const NON_RETRYABLE_429_CODES: [&str; 4] = [
+    "open_rfq_limit_exceeded",
+    "weather_point_market_limit_exceeded",
+    "concert_cancellation_market_limit_exceeded",
+    "flight_disruption_market_limit_exceeded",
+];
+
+/// Whether a response with this status and body is worth retrying.
+pub(crate) fn retryable_response(status: StatusCode, bytes: &[u8]) -> bool {
+    if !retryable_status(status) {
+        return false;
     }
+    if status != StatusCode::TOO_MANY_REQUESTS {
+        return true;
+    }
+    !parse_api_error(bytes)
+        .and_then(|error| error.code)
+        .is_some_and(|code| NON_RETRYABLE_429_CODES.contains(&code.as_str()))
 }
 
 pub(crate) fn retryable_status(status: StatusCode) -> bool {
@@ -115,7 +157,9 @@ pub(crate) fn retryable_reqwest_error(err: &reqwest::Error) -> bool {
 }
 
 pub(crate) fn retry_after_delay(headers: &HeaderMap) -> Option<Duration> {
-    let value = headers.get(RETRY_AFTER)?;
+    let value = headers
+        .get("x-retry-after")
+        .or_else(|| headers.get(RETRY_AFTER))?;
     let text = value.to_str().ok()?.trim();
 
     if let Ok(seconds) = text.parse::<u64>() {

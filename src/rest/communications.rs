@@ -91,6 +91,10 @@ pub struct RFQ {
     pub mve_collection_ticker: Option<String>,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub mve_selected_legs: Vec<MveSelectedLeg>,
+    /// Selected legs that may lose while the combo still pays Yes; present on
+    /// combo RFQs. `None` on a combo means unknown, not standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub rest_remainder: Option<bool>,
     #[serde(default)]
@@ -161,6 +165,28 @@ pub struct CreateQuoteRequest {
     pub post_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subaccount: Option<u32>,
+    /// Must equal the RFQ's `allowed_leg_misses` when that value is above 0;
+    /// otherwise the quote is rejected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_leg_misses: Option<u32>,
+}
+
+/// Accepted, confirmed and penalized quote counts.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct QuoteCounts {
+    pub accepted_count: i64,
+    pub confirmed_count: i64,
+    pub penalized_count: i64,
+}
+
+/// Quote counts over the latest 10,000 accepted quotes.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetQuoteStatsResponse {
+    pub single: QuoteCounts,
+    pub batch: QuoteCounts,
+    /// When the latest quote burst began, if any.
+    #[serde(default)]
+    pub last_burst_started_ts: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -374,6 +400,56 @@ impl KalshiRestClient {
         .await
     }
 
+    /// Cancel a pending block trade proposal. Returns `409` when it is no
+    /// longer pending.
+    pub async fn cancel_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}"
+        ));
+        self.send(
+            Method::DELETE,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Reject a pending block trade proposal as a counterparty.
+    pub async fn reject_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}/reject"
+        ));
+        self.send(
+            Method::POST,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Accepted, confirmed and penalized quote counts for the caller.
+    pub async fn get_quote_stats(&self) -> Result<GetQuoteStatsResponse, KalshiError> {
+        let path = Self::full_path("/communications/quotes/stats");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
     pub async fn get_rfqs(&self, params: GetRFQsParams) -> Result<GetRFQsResponse, KalshiError> {
         let path = Self::full_path("/communications/rfqs");
         self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
@@ -505,6 +581,11 @@ impl KalshiRestClient {
     }
 
     /// Create a pager for iterating over quotes page by page.
+    ///
+    /// `limit` is clamped to 500 and further pages follow the cursor, except
+    /// when `rfq_id` is set: that listing applies `limit` as given and must
+    /// not be paged with the cursor. Read one RFQ's quotes with a single
+    /// sufficiently large `limit` via [`Self::get_quotes`] instead.
     pub fn quotes_pager(&self, params: GetQuotesParams) -> CursorPager<Quote> {
         let client = self.clone();
         let base_params = params.clone();
@@ -647,8 +728,11 @@ mod tests {
             rest_remainder: true,
             post_only: Some(true),
             subaccount: None,
+            allowed_leg_misses: Some(1),
         };
-        assert_eq!(serde_json::to_value(quote).unwrap()["post_only"], true);
+        let quote = serde_json::to_value(quote).unwrap();
+        assert_eq!(quote["post_only"], true);
+        assert_eq!(quote["allowed_leg_misses"], 1);
     }
 
     #[test]

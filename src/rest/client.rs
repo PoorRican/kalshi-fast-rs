@@ -1,7 +1,7 @@
 use crate::rest::events::GetEventForecastPercentileHistoryParams;
 use crate::rest::rate_limit::{RateLimitConfig, RateLimitTier, RateLimiter, rate_limit_kind};
 use crate::rest::retry::{
-    RetryConfig, build_http_error, retry_after_delay, retryable_reqwest_error, retryable_status,
+    RetryConfig, build_http_error, retry_after_delay, retryable_reqwest_error, retryable_response,
 };
 use crate::rest::structured_targets::GetStructuredTargetsParams;
 use crate::{KalshiAuth, KalshiEnvironment, KalshiError, REST_PREFIX};
@@ -322,11 +322,7 @@ impl KalshiRestClient {
                         .and_then(|v| v.to_str().ok())
                         .map(|s| s.to_string());
 
-                    let retry_after = if status == StatusCode::TOO_MANY_REQUESTS {
-                        retry_after_delay(&headers)
-                    } else {
-                        None
-                    };
+                    let retry_after = retry_after_delay(&headers);
                     let bytes = resp.bytes().await?;
 
                     if status.is_success() {
@@ -346,11 +342,12 @@ impl KalshiRestClient {
 
                     let should_retry = retry_number < self.retry_config.max_retries
                         && self.retry_config.allows_method(&method)
-                        && retryable_status(status);
+                        && retryable_response(status, &bytes);
 
                     if should_retry {
                         retry_number = retry_number.saturating_add(1);
                         let delay = retry_after
+                            .filter(|_| status == StatusCode::TOO_MANY_REQUESTS)
                             .unwrap_or_else(|| self.retry_config.backoff_delay(retry_number));
                         if !delay.is_zero() {
                             sleep(delay).await;
@@ -358,7 +355,7 @@ impl KalshiRestClient {
                         continue;
                     }
 
-                    return Err(build_http_error(status, &bytes, request_id));
+                    return Err(build_http_error(status, &bytes, request_id, retry_after));
                 }
                 Err(err) => {
                     let should_retry = retry_number < self.retry_config.max_retries
@@ -590,6 +587,7 @@ mod tests {
             StatusCode::TOO_MANY_REQUESTS,
             body,
             Some("req-1".to_string()),
+            None,
         );
         match err {
             KalshiError::Http {
@@ -597,6 +595,7 @@ mod tests {
                 api_error,
                 raw_body,
                 request_id,
+                ..
             } => {
                 assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
                 assert_eq!(request_id.as_deref(), Some("req-1"));
@@ -612,13 +611,14 @@ mod tests {
     #[test]
     fn http_error_handles_non_json_body() {
         let body = b"plain error body";
-        let err = build_http_error(StatusCode::BAD_REQUEST, body, None);
+        let err = build_http_error(StatusCode::BAD_REQUEST, body, None, None);
         match err {
             KalshiError::Http {
                 status,
                 api_error,
                 raw_body,
                 request_id,
+                ..
             } => {
                 assert_eq!(status, StatusCode::BAD_REQUEST);
                 assert!(api_error.is_none());
@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn http_error_parses_wrapped_error_envelope() {
         let body = br#"{"error":{"code":"bad_request","message":"invalid","details":"ticker"}}"#;
-        let err = build_http_error(StatusCode::BAD_REQUEST, body, None);
+        let err = build_http_error(StatusCode::BAD_REQUEST, body, None, None);
         match err {
             KalshiError::Http { api_error, .. } => {
                 let api_error = api_error.expect("expected api error");
@@ -702,6 +702,82 @@ mod tests {
             }
             other => panic!("unexpected error: {:?}", other),
         }
+    }
+
+    #[test]
+    fn http_error_parses_msg_only_body_and_keeps_retry_after() {
+        let err = build_http_error(
+            StatusCode::CONFLICT,
+            br#"{"error":{"code":"quote_timed_out","message":"timed out"}}"#,
+            None,
+            Some(Duration::from_secs(120)),
+        );
+        match err {
+            KalshiError::Http {
+                api_error,
+                retry_after,
+                ..
+            } => {
+                assert_eq!(
+                    api_error.and_then(|e| e.code).as_deref(),
+                    Some("quote_timed_out")
+                );
+                assert_eq!(retry_after, Some(Duration::from_secs(120)));
+            }
+            other => panic!("unexpected error: {:?}", other),
+        }
+
+        // Third published 400 shape: a top-level `msg` alone.
+        let body = br#"{"msg":"Query argument tickers is required, but not found"}"#;
+        match build_http_error(StatusCode::BAD_REQUEST, body, None, None) {
+            KalshiError::Http { api_error, .. } => {
+                let api_error = api_error.expect("msg-only body is surfaced");
+                assert_eq!(api_error.code, None);
+                assert!(api_error.message.unwrap().contains("tickers is required"));
+            }
+            other => panic!("unexpected error: {:?}", other),
+        }
+    }
+
+    #[tokio::test]
+    async fn resource_limit_429_is_not_retried_and_exposes_x_retry_after() {
+        let (rest_origin, hits, server) = spawn_http_sequence_server(vec![
+            TestHttpResponse::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                r#"{"error":{"code":"open_rfq_limit_exceeded","message":"100 open RFQs"}}"#,
+            )
+            .with_header("X-Retry-After", "7"),
+        ])
+        .await;
+
+        let client = KalshiRestClient::builder(test_env(rest_origin))
+            .with_retry_config(RetryConfig {
+                max_retries: 2,
+                base_delay: Duration::from_millis(1),
+                max_delay: Duration::from_millis(1),
+                jitter: 0.0,
+                retry_non_idempotent: true,
+            })
+            .build()
+            .expect("build client");
+
+        let err = client
+            .get_exchange_status()
+            .await
+            .expect_err("limit is surfaced, not retried");
+        match err {
+            KalshiError::Http {
+                status,
+                retry_after,
+                ..
+            } => {
+                assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+                assert_eq!(retry_after, Some(Duration::from_secs(7)));
+            }
+            other => panic!("unexpected error: {:?}", other),
+        }
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        server.await.expect("server").expect("server ok");
     }
 
     #[tokio::test]

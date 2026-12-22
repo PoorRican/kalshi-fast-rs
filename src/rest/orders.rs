@@ -422,6 +422,29 @@ struct SubaccountOnlyQuery {
     subaccount: Option<u32>,
 }
 
+/// A market's multiplier toward order group limits.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    pub subaccount_number: u32,
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    /// 0 to 10,000; 0 exempts the market from order group limits.
+    pub multiplier: u32,
+}
+
 impl KalshiRestClient {
     /// List orders with optional filters. Supports cursor pagination.
     ///
@@ -548,6 +571,33 @@ impl KalshiRestClient {
     ) -> Result<EmptyResponse, KalshiError> {
         let path = Self::full_path(&format!("/portfolio/order_groups/{order_group_id}/trigger"));
         let body = EmptyResponse::default();
+        self.send(Method::PUT, &path, Some(&params), Some(&body), true)
+            .await
+    }
+
+    /// List the subaccount's per-market order group multipliers.
+    ///
+    /// Each contract filled in a market adds its multiplier to the rolling
+    /// 15-second total of the order's group; markets without one count 1.
+    pub async fn get_order_group_multipliers(
+        &self,
+        subaccount: Option<u32>,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Set a market's order group multiplier (0 to 10,000; 0 exempts the
+    /// market). Applies to fills after the update and is cleared at settlement.
+    pub async fn update_order_group_multiplier(
+        &self,
+        subaccount: Option<u32>,
+        body: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
         self.send(Method::PUT, &path, Some(&params), Some(&body), true)
             .await
     }

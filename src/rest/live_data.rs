@@ -23,6 +23,10 @@ pub struct GetIncentiveProgramsParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub incentive_description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub series_ticker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_ticker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
@@ -41,6 +45,10 @@ pub struct IncentiveProgram {
     pub id: String,
     pub market_id: Option<String>,
     pub market_ticker: Option<String>,
+    #[serde(default)]
+    pub series_ticker: Option<String>,
+    #[serde(default)]
+    pub event_ticker: Option<String>,
     pub incentive_type: String,
     pub incentive_description: String,
     pub start_date: String,
@@ -247,7 +255,106 @@ pub struct GetMilestoneResponse {
     pub milestone: Milestone,
 }
 
+/// A recurring incentive schedule that has not ended.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct IncentiveSchedule {
+    pub series_ticker: String,
+    pub series_title: String,
+    pub series_category: String,
+    /// Empty when the schedule covers a whole series.
+    pub event_ticker: String,
+    pub event_title: String,
+    /// `liquidity` or `volume`.
+    pub incentive_type: String,
+    pub source: String,
+    /// Reward per market per window.
+    pub reward: i64,
+    pub window_days: i32,
+    #[serde(default)]
+    pub discount_factor_bps: Option<i32>,
+    #[serde(default)]
+    pub target_size_fp: Option<FixedPointCount>,
+    #[serde(default)]
+    pub ends: Option<String>,
+    pub description: String,
+    /// Whether the terms are promised to every covered market, including
+    /// markets listed later, or only anticipated.
+    pub all_markets: bool,
+    pub posted_ts: String,
+    pub updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetIncentiveSchedulesResponse {
+    #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
+    pub schedules: Vec<IncentiveSchedule>,
+}
+
+/// A Designated Liquidity Provider program in a round taking bids now.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DlpBiddingProgram {
+    pub id: String,
+    pub category: String,
+    pub title: String,
+    #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
+    pub series_tickers: Vec<String>,
+    pub period_start: String,
+    pub period_end: String,
+    pub target_dlps: i32,
+    pub closes_ts: String,
+}
+
+/// A DLP program whose providers are selected and whose incentive period
+/// has not ended.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DlpIncentivizedProgram {
+    pub id: String,
+    pub category: String,
+    pub title: String,
+    #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
+    pub series_tickers: Vec<String>,
+    pub period_start: String,
+    pub period_end: String,
+    pub selected_dlps: i32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetDlpProgramsResponse {
+    #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
+    pub bidding_periods: Vec<DlpBiddingProgram>,
+    #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
+    pub incentivized_series: Vec<DlpIncentivizedProgram>,
+}
+
 impl KalshiRestClient {
+    /// List recurring incentive schedules that have not ended. Public.
+    pub async fn get_incentive_schedules(
+        &self,
+    ) -> Result<GetIncentiveSchedulesResponse, KalshiError> {
+        let path = Self::full_path("/incentive_schedules");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            false,
+        )
+        .await
+    }
+
+    /// List Designated Liquidity Provider programs. Public.
+    pub async fn get_dlp_programs(&self) -> Result<GetDlpProgramsResponse, KalshiError> {
+        let path = Self::full_path("/dlp_programs");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            false,
+        )
+        .await
+    }
+
     pub async fn get_incentive_programs(
         &self,
         params: GetIncentiveProgramsParams,
