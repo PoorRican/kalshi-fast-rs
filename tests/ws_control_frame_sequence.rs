@@ -447,3 +447,81 @@ fn escaped_control_filter_strings_remain_decodable() {
         other => panic!("expected filters, got {other:?}"),
     }
 }
+
+#[test]
+fn lifecycle_and_ebattle_additions_dispatch_in_all_decode_paths() {
+    use kalshi_fast::{WsDataMessageV2, WsMarketLifecycleEventType};
+
+    let frames = [
+        r#"{"type":"event_finalized","sid":1,"seq":2,"sending_ts_ms":3,"msg":{"event_ticker":"EVT","finalized_ts":1765000000}}"#,
+        r#"{"type":"milestone_updated","sid":1,"seq":3,"msg":{"milestone_id":"m-1","last_updated_ts_us":1765000000000000,"milestone":{"id":"m-1","type":"football_game","title":"A vs B"}}}"#,
+        r#"{"type":"cover_market_lifecycle","sid":4,"seq":1,"msg":{"market_ticker":"KXRFQRAINHOURS-X","event_type":"created","open_ts":1,"close_ts":2,"exchange_index":0,"price_level_structure":"linear_cent"}}"#,
+        r#"{"type":"ebattle_scores","sid":5,"seq":1,"msg":{"event_id":"e","match_id":"m-1","received_at":10,"data":"{\"status\":\"live\"}"}}"#,
+        r#"{"type":"ebattle_scores_matchlist","id":9,"sid":5,"seq":2,"msg":{"match_ids":["m-1","m-2"]}}"#,
+    ];
+    for frame in frames {
+        let owned = WsMessageV2::from_bytes(frame.as_bytes()).expect("owned decode");
+        let borrowed = WsMessageRef::from_bytes(frame.as_bytes())
+            .expect("borrowed decode")
+            .into_owned()
+            .expect("into owned");
+        assert_eq!(owned.sequence(), borrowed.sequence());
+        assert_eq!(owned.subscription_id(), borrowed.subscription_id());
+        match (owned, borrowed) {
+            (
+                WsMessageV2::Data(WsDataMessageV2::EventFinalized { msg, .. }),
+                WsMessageV2::Data(WsDataMessageV2::EventFinalized { .. }),
+            ) => assert_eq!(msg.finalized_ts, 1765000000),
+            (
+                WsMessageV2::Data(WsDataMessageV2::MilestoneUpdated { msg, .. }),
+                WsMessageV2::Data(WsDataMessageV2::MilestoneUpdated { .. }),
+            ) => {
+                assert_eq!(msg.milestone_id, "m-1");
+                assert_eq!(msg.milestone.title.as_deref(), Some("A vs B"));
+            }
+            (
+                WsMessageV2::Data(WsDataMessageV2::CoverMarketLifecycle { msg, .. }),
+                WsMessageV2::Data(WsDataMessageV2::CoverMarketLifecycle { .. }),
+            ) => {
+                assert_eq!(msg.event_type, WsMarketLifecycleEventType::Created);
+                assert!(msg.additional_metadata.is_none());
+            }
+            (
+                WsMessageV2::Data(WsDataMessageV2::EbattleScores { msg, .. }),
+                WsMessageV2::Data(WsDataMessageV2::EbattleScores { .. }),
+            ) => assert_eq!(msg.data, r#"{"status":"live"}"#),
+            (
+                WsMessageV2::Data(WsDataMessageV2::EbattleScoresMatchlist { msg, .. }),
+                WsMessageV2::Data(WsDataMessageV2::EbattleScoresMatchlist { .. }),
+            ) => assert_eq!(msg.match_ids, ["m-1", "m-2"]),
+            other => panic!("decode paths disagree or misrouted: {other:?}"),
+        }
+    }
+
+    // A malformed published event is an error, not an unknown message.
+    let bad = br#"{"type":"event_finalized","sid":1,"seq":2,"msg":{"event_ticker":"EVT"}}"#;
+    assert!(WsMessageV2::from_bytes(bad).is_err());
+    assert!(WsMessageRef::from_bytes(bad).is_err());
+}
+
+#[test]
+fn rfq_created_carries_allowed_leg_misses_and_match_acks_decode() {
+    use kalshi_fast::{WsCommunications, WsDataMessageV2};
+
+    let rfq = br#"{"type":"rfq_created","sid":1,"seq":2,"msg":{"id":"rfq","creator_id":"c","market_ticker":"KXMVE-1","created_ts":"2026-12-04T00:00:00Z","mve_collection_ticker":"KXMVE","allowed_leg_misses":1}}"#;
+    match WsMessageV2::from_bytes(rfq).unwrap() {
+        WsMessageV2::Data(WsDataMessageV2::Communications {
+            msg: WsCommunications::RfqCreated(msg),
+            ..
+        }) => assert_eq!(msg.allowed_leg_misses, Some(1)),
+        other => panic!("expected rfq_created, got {other:?}"),
+    }
+
+    let ack = br#"{"type":"ok","id":3,"sid":5,"seq":4,"msg":{"match_ids":["all"]}}"#;
+    match WsMessageV2::from_bytes(ack).unwrap() {
+        WsMessageV2::Ok { msg, .. } => {
+            assert_eq!(msg.unwrap().match_ids, Some(vec!["all".to_string()]));
+        }
+        other => panic!("expected ok, got {other:?}"),
+    }
+}

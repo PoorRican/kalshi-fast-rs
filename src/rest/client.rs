@@ -27,6 +27,17 @@ pub struct KalshiRestClientBuilder {
     proxy: Option<Proxy>,
     proxy_error: Option<String>,
     http_client: Option<Client>,
+    read_origin: ReadOrigin,
+}
+
+/// Where `GET` requests are sent.
+#[derive(Debug, Clone)]
+enum ReadOrigin {
+    /// The environment's published read host, if it has one.
+    Auto,
+    Custom(Url),
+    /// Every request uses `rest_origin`.
+    Disabled,
 }
 
 impl KalshiRestClientBuilder {
@@ -43,7 +54,24 @@ impl KalshiRestClientBuilder {
             proxy: None,
             proxy_error: None,
             http_client: None,
+            read_origin: ReadOrigin::Auto,
         }
+    }
+
+    /// Send `GET` requests to this origin instead of the environment's
+    /// published read host. Writes stay on `rest_origin`.
+    pub fn with_read_origin(mut self, origin: Url) -> Self {
+        self.read_origin = ReadOrigin::Custom(origin);
+        self
+    }
+
+    /// Send every request, reads included, to `rest_origin`.
+    ///
+    /// Kalshi's trading hosts still accept `GET` during the read-host
+    /// transition but have announced that those reads will be deprecated.
+    pub fn without_read_origin(mut self) -> Self {
+        self.read_origin = ReadOrigin::Disabled;
+        self
     }
 
     pub fn with_auth(mut self, auth: KalshiAuth) -> Self {
@@ -133,8 +161,15 @@ impl KalshiRestClientBuilder {
             builder.build()?
         };
 
+        let rest_read_origin = match self.read_origin {
+            ReadOrigin::Auto => self.env.rest_read_origin(),
+            ReadOrigin::Custom(origin) => Some(origin),
+            ReadOrigin::Disabled => None,
+        };
+
         Ok(KalshiRestClient {
             http,
+            rest_read_origin,
             rest_origin: self.env.rest_origin,
             auth: self.auth,
             rate_limiter: Arc::new(RateLimiter::new(self.rate_limit_config)),
@@ -179,6 +214,8 @@ impl KalshiRestClientBuilder {
 pub struct KalshiRestClient {
     http: Client,
     rest_origin: Url,
+    /// Origin for `GET` requests; `None` sends them to `rest_origin`.
+    rest_read_origin: Option<Url>,
     auth: Option<KalshiAuth>,
     rate_limiter: Arc<RateLimiter>,
     retry_config: RetryConfig,
@@ -230,8 +267,12 @@ impl KalshiRestClient {
         format!("{REST_PREFIX}{endpoint_path}")
     }
 
-    pub(crate) fn build_url(&self, full_path: &str) -> Result<Url, KalshiError> {
-        Ok(self.rest_origin.join(full_path)?)
+    pub(crate) fn build_url(&self, method: &Method, full_path: &str) -> Result<Url, KalshiError> {
+        let origin = match (&self.rest_read_origin, method) {
+            (Some(read_origin), &Method::GET) => read_origin,
+            _ => &self.rest_origin,
+        };
+        Ok(origin.join(full_path)?)
     }
 
     pub(crate) fn insert_auth_headers(
@@ -272,7 +313,7 @@ impl KalshiRestClient {
         B: Serialize + ?Sized,
         T: DeserializeOwned,
     {
-        let url = self.build_url(full_path)?;
+        let url = self.build_url(&method, full_path)?;
         let auth = if require_auth {
             Some(
                 self.auth
@@ -581,6 +622,51 @@ mod tests {
             ws_url: "ws://127.0.0.1/".to_string(),
             margin_ws_url: "ws://127.0.0.1/".to_string(),
         }
+    }
+
+    #[test]
+    fn get_requests_route_to_the_read_origin_and_writes_do_not() {
+        let path = KalshiRestClient::full_path("/portfolio/orders");
+        let client = KalshiRestClient::new(KalshiEnvironment::production());
+        assert_eq!(
+            client.build_url(&Method::GET, &path).unwrap().as_str(),
+            "https://external-api-read.kalshi.com/trade-api/v2/portfolio/orders"
+        );
+        for method in [Method::POST, Method::PUT, Method::DELETE] {
+            assert_eq!(
+                client.build_url(&method, &path).unwrap().as_str(),
+                "https://external-api.kalshi.com/trade-api/v2/portfolio/orders"
+            );
+        }
+
+        let single = KalshiRestClient::builder(KalshiEnvironment::demo())
+            .without_read_origin()
+            .build()
+            .unwrap();
+        assert_eq!(
+            single.build_url(&Method::GET, &path).unwrap().host_str(),
+            Some("external-api.demo.kalshi.co")
+        );
+
+        // A custom origin has no published read counterpart.
+        let custom = KalshiRestClient::new(test_env(Url::parse("http://127.0.0.1:9/").unwrap()));
+        assert_eq!(
+            custom.build_url(&Method::GET, &path).unwrap().host_str(),
+            Some("127.0.0.1")
+        );
+        let explicit =
+            KalshiRestClient::builder(test_env(Url::parse("http://127.0.0.1:9/").unwrap()))
+                .with_read_origin(Url::parse("http://127.0.0.2:9/").unwrap())
+                .build()
+                .unwrap();
+        assert_eq!(
+            explicit.build_url(&Method::GET, &path).unwrap().host_str(),
+            Some("127.0.0.2")
+        );
+        assert_eq!(
+            explicit.build_url(&Method::POST, &path).unwrap().host_str(),
+            Some("127.0.0.1")
+        );
     }
 
     #[test]

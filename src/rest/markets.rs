@@ -199,8 +199,6 @@ pub struct Market {
     #[serde(default)]
     pub expected_expiration_time: Option<String>,
     #[serde(default)]
-    pub expiration_time: Option<String>,
-    #[serde(default)]
     pub latest_expiration_time: Option<String>,
     #[serde(default)]
     pub created_time: Option<String>,
@@ -259,13 +257,15 @@ pub struct Market {
     #[serde(default)]
     pub cap_strike: Option<f64>,
     #[serde(default)]
-    pub functional_strike: Option<String>,
-    #[serde(default)]
     pub custom_strike: Option<Map<String, Value>>,
     #[serde(default)]
     pub mve_collection_ticker: Option<String>,
     #[serde(default)]
     pub mve_selected_legs: Option<Vec<MveSelectedLeg>>,
+    /// Combo markets only: selected legs that may lose while the market still
+    /// pays Yes. `None` on a combo means the rule is unknown, not `0`.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub primary_participant_key: Option<String>,
     #[serde(default)]

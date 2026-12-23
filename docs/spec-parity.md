@@ -16,10 +16,14 @@ AsyncAPI `info.version`; the snapshot date matters.
   Deprecated unnested quote-detail aliases are deliberately replaced by the
   canonical RFQ-scoped operations; retired order mutations, announcements and
   multivariate lookups are removed rather than shimmed.
-- The November 2 snapshot includes November 5 and TBD changelog entries.
-  Published parsing/subscription support is not evidence of their live rollout.
+- The December 23 snapshot includes December 24, December 31, January 7, 2027
+  and TBD changelog entries. Published parsing/subscription support is not
+  evidence of their live rollout; pre-open sessions, opening auctions and
+  on-request concert markets are explicitly not live yet.
   [Settlement floors](https://docs.kalshi.com/getting_started/settlement_bounds.md)
   are explicitly not live yet; their metadata does not authorize floor trading.
+- Binary (SBE) WebSocket data is opt-in through a subprotocol offer the client
+  never sends; JSON is the only supported encoding.
 
 ## Intentional parsing distinctions
 
@@ -56,13 +60,35 @@ AsyncAPI `info.version`; the snapshot date matters.
   identity stays a string. `GET /account/endpoint_costs` is public as specified;
   its costs are tokens, not requests per second.
 
-- Deprecated-but-present fields (`no_sub_title`, Perps `exchange_index`, and
-  legacy WebSocket direction and timestamp fields) are `Option` plus
-  `#[deprecated]`, even where the spec lists them as required, so their eventual
-  removal is not a second break. Perps ignores `exchange_index`; order groups can
-  hold orders on any Perps market.
-- Fill/order-only `warp-ws` hosts are documented in prose, not the AsyncAPI;
-  `KalshiEnvironment::warp_ws_url()` is a convenience, not a spec-derived value.
+- Deprecated-but-present fields (`no_sub_title`, Perps `exchange_index`, legacy
+  WebSocket direction and timestamp fields, the whole-cent `revenue`, `value`,
+  `portfolio_value` and `total_resting_order_value`, and the multivariate
+  collection legacy flags) are `Option` plus `#[deprecated]`, even where the
+  spec lists them as required, so their eventual removal is not a second break.
+  Deprecated lists (`GetEventResponse::markets`, `associated_event_tickers`)
+  stay `Vec` and decode as empty when absent. Perps ignores `exchange_index`;
+  order groups can hold orders on any Perps market.
+- The cent fields round down, so a payout below one cent reads `0`; their
+  `_dollars` replacements are exact but not `required`, and stay optional.
+- Required-but-unreleased fields are `Option`: Perps REST `is_auction_trade`
+  (live trades omit it) and margin lifecycle `is_pre_open`. The REST schedule's
+  `is_pre_open` is required and already present on live responses.
+- `allowed_leg_misses` is omitted when a combo's rule cannot be read. `None` on
+  a combo market, RFQ or collection is unknown, not the standard `0`.
+- The December 10 changelog made amend `price` optional; the YAML and the
+  December 24 entry require both `price` and `count`, so both stay required.
+- The changelog says error bodies nest under `error`; the YAML still declares
+  them flat. Errors decode from `error` when present, otherwise from the top
+  level; a bare top-level `msg` is only available in `raw_body`.
+- Margin `last_update_reason` and `subaccount_type` carry an `Unknown` variant
+  so a newly published value cannot drop a private frame or balance response.
+- An `orderbook_snapshot` for a market with no recorded change can carry an
+  empty `market_id` and clock 0; identify such markets by `market_ticker`.
+- Read hosts and fill/order-only `user-ws` hosts are documented in prose, not
+  in the specs' server lists. `rest_read_origin()` and `user_ws_url()` are
+  conveniences, not spec-derived values. `GET` routing applies only to Kalshi's
+  published REST hosts; a custom `rest_origin` is never rewritten. The earlier
+  `warp-ws` hosts are deprecated upstream.
 
 ## Subscription semantics
 
@@ -77,6 +103,9 @@ AsyncAPI `info.version`; the snapshot date matters.
   accepts only the published 0/100/1000 millisecond options. See
   [orderbook updates](https://docs.kalshi.com/websockets/orderbook-updates.md)
   for same-SID repeated subscriptions and recovery rules.
+- A new `ebattle_scores` subscription is empty until `subscribe_matches` is
+  sent, and `subscribe` accepts no match seed. The match selection is therefore
+  not replayed after a reconnect; resend it after `subscribed`.
 
 ## Verification boundaries
 
@@ -87,13 +116,14 @@ and authenticated subscriptions exercise the exchange independently; offline
 tests and schema alignment do not prove production deployment or write-path
 qualification. Never use `--all-features` as an offline test command.
 
-The November 2 refresh directly exercised public demo REST market, event,
-series, multi-orderbook, trade, event-fee-change and historical-cutoff reads.
-It also replayed 45 published event-contract and 3 published margin server
-examples, plus 12 captured control/orderbook frames. Published-example replay
-is not live-feed qualification.
+The December 23 refresh decoded public production reads fetched from the read
+host: margin markets, trades, candlesticks and schedules; markets, events,
+multivariate collections and milestones; incentive programs and schedules, DLP
+programs, and weather and concert availability. It also replayed 49 published
+event-contract and 8 published margin server examples through the owned and
+borrowed decoders. Published-example replay is not live-feed qualification.
 
-Authenticated demo REST and WebSocket probes could not run because this
-checkout lacked `.env.test` and `test_key.pem`, with no authentication
-variables set. No order, quote, funding or administrative mutation was
-exercised; authenticated and perps runtime qualification remains separate.
+The demo read host was unreachable from the refresh environment, and no
+credentials were available. Authenticated reads on the read host, the new
+write endpoints, and every WebSocket channel remain unexercised; authenticated
+and perps runtime qualification remains separate.

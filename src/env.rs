@@ -15,6 +15,14 @@ const DEMO_WS_HOST: &str = "external-api-ws.demo.kalshi.co";
 const DEMO_MARGIN_WS_HOST: &str = "external-api-margin-ws.demo.kalshi.co";
 const DEMO_WARP_WS_HOST: &str = "warp-ws.demo.kalshi.co";
 const DEMO_MARGIN_WARP_WS_HOST: &str = "margin-warp-ws.demo.kalshi.co";
+const DEMO_USER_WS_HOST: &str = "user-ws.demo.kalshi.co";
+const DEMO_MARGIN_USER_WS_HOST: &str = "margin-user-ws.demo.kalshi.co";
+const LIVE_USER_WS_HOST: &str = "user-ws.kalshi.com";
+const LIVE_MARGIN_USER_WS_HOST: &str = "margin-user-ws.kalshi.com";
+const DEMO_REST_READ_HOST: &str = "external-api-read.demo.kalshi.co";
+const LIVE_REST_READ_HOST: &str = "external-api-read.kalshi.com";
+const DEMO_SHARED_REST_HOST: &str = "demo-api.kalshi.co";
+const LIVE_SHARED_REST_HOST: &str = "api.elections.kalshi.com";
 const LIVE_WARP_WS_HOST: &str = "warp-ws.kalshi.com";
 const LIVE_MARGIN_WARP_WS_HOST: &str = "margin-warp-ws.kalshi.com";
 const LIVE_REST_HOST: &str = "external-api.kalshi.com";
@@ -60,9 +68,47 @@ impl KalshiEnvironment {
 }
 
 impl KalshiEnvironment {
-    /// Low-latency Predictions WebSocket URL serving only `fill` and
-    /// `user_orders`; any other channel returns error code 8. Assign it to
-    /// `ws_url` on a dedicated connection. Signing path and auth are unchanged.
+    /// Dedicated read origin for `GET` requests, when `rest_origin` is one of
+    /// Kalshi's published trading or shared hosts.
+    ///
+    /// Kalshi asks clients to send every `GET` (public and authenticated) to
+    /// `external-api-read.*` and keep `POST`/`PUT`/`DELETE` on the trading
+    /// host; paths, query parameters and request signing are unchanged. A
+    /// custom `rest_origin` has no read counterpart and returns `None`.
+    pub fn rest_read_origin(&self) -> Option<Url> {
+        let host = match self.rest_origin.host_str()? {
+            LIVE_REST_HOST | LIVE_SHARED_REST_HOST => LIVE_REST_READ_HOST,
+            DEMO_REST_HOST | DEMO_SHARED_REST_HOST => DEMO_REST_READ_HOST,
+            _ => return None,
+        };
+        Url::parse(&format!("https://{host}/")).ok()
+    }
+
+    /// Lower-latency Predictions WebSocket URL for per-user channels. It
+    /// serves `fill` and `user_orders` today; any other channel returns error
+    /// code 8. Assign it to `ws_url` on a dedicated connection. Signing path
+    /// and auth are unchanged.
+    pub fn user_ws_url(&self) -> String {
+        let host = if self.ws_url.contains(DEMO_WS_HOST) {
+            DEMO_USER_WS_HOST
+        } else {
+            LIVE_USER_WS_HOST
+        };
+        format!("wss://{host}{WS_PATH}")
+    }
+
+    /// Margin counterpart of [`Self::user_ws_url`].
+    pub fn margin_user_ws_url(&self) -> String {
+        let host = if self.margin_ws_url.contains(DEMO_MARGIN_WS_HOST) {
+            DEMO_MARGIN_USER_WS_HOST
+        } else {
+            LIVE_MARGIN_USER_WS_HOST
+        };
+        format!("wss://{host}{MARGIN_WS_PATH}")
+    }
+
+    /// Earlier low-latency Predictions host for `fill` and `user_orders`.
+    #[deprecated(note = "Kalshi deprecated the warp-ws hosts; use user_ws_url")]
     pub fn warp_ws_url(&self) -> String {
         let host = if self.ws_url.contains(DEMO_WS_HOST) {
             DEMO_WARP_WS_HOST
@@ -73,6 +119,7 @@ impl KalshiEnvironment {
     }
 
     /// Margin counterpart of [`Self::warp_ws_url`] (`fill`/`user_orders` only).
+    #[deprecated(note = "Kalshi deprecated the warp-ws hosts; use margin_user_ws_url")]
     pub fn margin_warp_ws_url(&self) -> String {
         let host = if self.margin_ws_url.contains(DEMO_MARGIN_WS_HOST) {
             DEMO_MARGIN_WARP_WS_HOST
@@ -120,6 +167,41 @@ mod tests {
     }
 
     #[test]
+    fn user_and_read_hosts_match_published_hosts() {
+        let d = KalshiEnvironment::demo();
+        assert_eq!(
+            d.user_ws_url(),
+            "wss://user-ws.demo.kalshi.co/trade-api/ws/v2"
+        );
+        assert_eq!(
+            d.margin_user_ws_url(),
+            "wss://margin-user-ws.demo.kalshi.co/trade-api/ws/v2/margin"
+        );
+        assert_eq!(
+            d.rest_read_origin().unwrap().as_str(),
+            "https://external-api-read.demo.kalshi.co/"
+        );
+        let mut p = KalshiEnvironment::production();
+        assert_eq!(p.user_ws_url(), "wss://user-ws.kalshi.com/trade-api/ws/v2");
+        assert_eq!(
+            p.margin_user_ws_url(),
+            "wss://margin-user-ws.kalshi.com/trade-api/ws/v2/margin"
+        );
+        assert_eq!(
+            p.rest_read_origin().unwrap().as_str(),
+            "https://external-api-read.kalshi.com/"
+        );
+        p.rest_origin = Url::parse("https://api.elections.kalshi.com/").unwrap();
+        assert_eq!(
+            p.rest_read_origin().unwrap().host_str(),
+            Some("external-api-read.kalshi.com")
+        );
+        p.rest_origin = Url::parse("http://127.0.0.1:8080/").unwrap();
+        assert!(p.rest_read_origin().is_none());
+    }
+
+    #[test]
+    #[allow(deprecated)]
     fn warp_urls_match_published_hosts() {
         let d = KalshiEnvironment::demo();
         assert_eq!(

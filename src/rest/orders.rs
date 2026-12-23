@@ -422,6 +422,30 @@ struct SubaccountOnlyQuery {
     subaccount: Option<u32>,
 }
 
+/// How much each contract filled in a market adds to its order group's
+/// rolling 15-second total. Prediction markets only.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    pub subaccount_number: u32,
+    /// 0 to 10,000; `0` exempts the market.
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    /// `1` restores the default; `0` exempts the market.
+    pub multiplier: u32,
+}
+
 impl KalshiRestClient {
     /// List orders with optional filters. Supports cursor pagination.
     ///
@@ -471,6 +495,33 @@ impl KalshiRestClient {
             true,
         )
         .await
+    }
+
+    /// GET /portfolio/order_group_multipliers
+    ///
+    /// `None` lists every subaccount's multipliers.
+    pub async fn get_order_group_multipliers(
+        &self,
+        subaccount: Option<u32>,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// PUT /portfolio/order_group_multipliers
+    ///
+    /// Applies to fills after the update; cleared when the market settles.
+    pub async fn update_order_group_multiplier(
+        &self,
+        subaccount: Option<u32>,
+        body: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::PUT, &path, Some(&params), Some(&body), true)
+            .await
     }
 
     pub async fn get_order_groups(

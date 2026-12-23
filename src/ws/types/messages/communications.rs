@@ -28,6 +28,10 @@ pub struct WsRfqCreated {
     pub mve_collection_ticker: Option<String>,
     #[serde(default)]
     pub mve_selected_legs: Option<Vec<WsMveSelectedLeg>>,
+    /// Combo RFQs only: selected legs that may lose while the combo still
+    /// pays Yes. `None` on a combo means unknown, not standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub rfq_batch_id: Option<String>,
 }
@@ -190,6 +194,8 @@ pub struct WsRfqCreatedRef<'a> {
     pub mve_collection_ticker: Option<Cow<'a, str>>,
     #[serde(default, borrow)]
     pub mve_selected_legs: Option<Vec<WsMveSelectedLegRef<'a>>>,
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(
         default,
         borrow,
@@ -214,6 +220,7 @@ impl<'a> WsRfqCreatedRef<'a> {
                     .map(WsMveSelectedLegRef::into_owned)
                     .collect()
             }),
+            allowed_leg_misses: self.allowed_leg_misses,
             rfq_batch_id: self.rfq_batch_id.map(Cow::into_owned),
         }
     }

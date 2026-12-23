@@ -3,8 +3,13 @@
 ## Spec Notes
 - Spec notes: `docs/spec-parity.md`
 
-The unreleased `0.11.0` refresh is source-breaking (deprecated `no_sub_title` and
-Perps `exchange_index` are now optional and `#[deprecated]`) on top of the `0.10.0` cutover. The
+The unreleased `0.12.0` refresh is source-breaking on top of `0.11.0`: market
+`expiration_time` and `functional_strike` are removed, deprecated cent fields are
+optional and `#[deprecated]`, several responses gained required fields, and `GET`
+requests are routed to Kalshi's read hosts. Migration: read `latest_expiration_time`
+and the `_dollars` fields, add the new fields wherever these structs are built by
+hand, and allow outbound HTTPS to `external-api-read.*` (or call
+`without_read_origin()` on the REST client builder). The
 compatibility tuple in [`CHANGELOG.md`](../CHANGELOG.md) records the exact
 published Predictions and perps specifications, rather than treating the crate
 version or unchanged AsyncAPI version as a freshness signal.

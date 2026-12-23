@@ -91,6 +91,9 @@ pub struct RFQ {
     pub mve_collection_ticker: Option<String>,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub mve_selected_legs: Vec<MveSelectedLeg>,
+    /// Combo RFQs only; `None` on a combo means the rule is unknown, not `0`.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub rest_remainder: Option<bool>,
     #[serde(default)]
@@ -161,6 +164,10 @@ pub struct CreateQuoteRequest {
     pub post_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subaccount: Option<u32>,
+    /// The RFQ's `allowed_leg_misses` as priced. Required when that value is
+    /// above `0`; omit for standard combos and single markets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_leg_misses: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -325,6 +332,26 @@ pub struct AcceptBlockTradeProposalRequest {
     pub subaccount: Option<u32>,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct QuoteCounts {
+    pub accepted_count: i64,
+    /// Confirmed quotes, apart from any in `penalized_count`.
+    pub confirmed_count: i64,
+    /// Quotes cancelled in a way that counts toward the quote timeout.
+    pub penalized_count: i64,
+}
+
+/// Counts over the caller's latest 10,000 accepted quotes.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetQuoteStatsResponse {
+    pub single: QuoteCounts,
+    /// An accepted batch quote counts once.
+    pub batch: QuoteCounts,
+    /// Omitted if there has been no burst.
+    #[serde(default)]
+    pub last_burst_started_ts: Option<String>,
+}
+
 impl KalshiRestClient {
     pub async fn get_communications_id(&self) -> Result<GetCommunicationsIdResponse, KalshiError> {
         let path = Self::full_path("/communications/id");
@@ -369,6 +396,57 @@ impl KalshiRestClient {
             &path,
             Option::<&()>::None,
             body.as_ref(),
+            true,
+        )
+        .await
+    }
+
+    /// DELETE /communications/block-trade-proposals/{id}
+    ///
+    /// Only the proposer can cancel; a proposal no longer pending returns 409.
+    pub async fn cancel_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}"
+        ));
+        self.send(
+            Method::DELETE,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// POST /communications/block-trade-proposals/{id}/reject
+    pub async fn reject_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}/reject"
+        ));
+        self.send(
+            Method::POST,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// GET /communications/quotes/stats
+    pub async fn get_quote_stats(&self) -> Result<GetQuoteStatsResponse, KalshiError> {
+        let path = Self::full_path("/communications/quotes/stats");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
             true,
         )
         .await
@@ -647,8 +725,17 @@ mod tests {
             rest_remainder: true,
             post_only: Some(true),
             subaccount: None,
+            allowed_leg_misses: None,
         };
-        assert_eq!(serde_json::to_value(quote).unwrap()["post_only"], true);
+        let mut value = serde_json::to_value(&quote).unwrap();
+        assert_eq!(value["post_only"], true);
+        assert!(value.get("allowed_leg_misses").is_none());
+        value = serde_json::to_value(CreateQuoteRequest {
+            allowed_leg_misses: Some(1),
+            ..quote
+        })
+        .unwrap();
+        assert_eq!(value["allowed_leg_misses"], 1);
     }
 
     #[test]
