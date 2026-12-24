@@ -382,6 +382,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{}", addr),
             margin_ws_url: format!("ws://{}", addr),
+            rest_read_origin: None,
         };
         let mut client =
             KalshiWsClient::connect_authenticated(env, auth, WsReconnectConfig::default())
@@ -436,6 +437,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{}", addr),
             margin_ws_url: format!("ws://{}", addr),
+            rest_read_origin: None,
         };
         let config = WsReconnectConfig {
             max_retries: Some(3),
@@ -501,6 +503,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
+            rest_read_origin: None,
         };
         let auth = load_test_auth();
         let client = WsLowLevelClient::<EventContractProtocol>::connect_authenticated(env, auth)
@@ -523,6 +526,7 @@ mod tests {
                 rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
                 ws_url: format!("ws://{addr}"),
                 margin_ws_url: format!("ws://{addr}"),
+                rest_read_origin: None,
             },
             Some(load_test_auth()),
             WsReconnectConfig {
@@ -567,6 +571,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
+            rest_read_origin: None,
         };
         let auth = load_test_auth();
         let client = WsLowLevelClient::<EventContractProtocol>::connect_authenticated(
@@ -735,6 +740,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
+            rest_read_origin: None,
         };
         let client = WsLowLevelClient::<EventContractProtocol>::connect_authenticated(
             env.clone(),
@@ -794,6 +800,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
+            rest_read_origin: None,
         };
         let config = WsReconnectConfig {
             ping_interval: Some(Duration::from_millis(25)),
@@ -831,6 +838,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
+            rest_read_origin: None,
         };
         let config = WsReconnectConfig {
             max_retries: Some(3),
@@ -883,6 +891,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
+            rest_read_origin: None,
         };
         let mut client = KalshiWsClient::connect_authenticated(
             env,
@@ -915,6 +924,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
+            rest_read_origin: None,
         };
         let config = WsReconnectConfig {
             max_retries: Some(0),
@@ -971,6 +981,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
+            rest_read_origin: None,
         };
         let config = WsReconnectConfig {
             max_retries: Some(0),
@@ -1032,6 +1043,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
+            rest_read_origin: None,
         };
         let config = WsReconnectConfig {
             max_retries: Some(0),
@@ -1096,6 +1108,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
+            rest_read_origin: None,
         };
         let config = WsReconnectConfig {
             max_retries: Some(0),
@@ -1158,6 +1171,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
+            rest_read_origin: None,
         };
         let config = WsReconnectConfig {
             max_retries: Some(0),
@@ -1219,6 +1233,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{}", addr),
             margin_ws_url: format!("ws://{}", addr),
+            rest_read_origin: None,
         };
         let config = WsReconnectConfig {
             max_retries: None,

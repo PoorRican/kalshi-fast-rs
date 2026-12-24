@@ -39,6 +39,11 @@ pub enum WsMsgType {
     CfbenchmarksValue5hzIndexlist,
     PythValue,
     PythValueUnderlyingList,
+    EbattleScores,
+    EbattleScoresMatchlist,
+    CoverMarketLifecycle,
+    MilestoneUpdated,
+    EventFinalized,
     Unknown(String),
 }
 
@@ -80,6 +85,11 @@ impl WsMsgType {
             WsMsgType::CfbenchmarksValue5hzIndexlist => "cfbenchmarks_value_5hz_indexlist",
             WsMsgType::PythValue => "pyth_value",
             WsMsgType::PythValueUnderlyingList => "pyth_value_underlying_list",
+            WsMsgType::EbattleScores => "ebattle_scores",
+            WsMsgType::EbattleScoresMatchlist => "ebattle_scores_matchlist",
+            WsMsgType::CoverMarketLifecycle => "cover_market_lifecycle",
+            WsMsgType::MilestoneUpdated => "milestone_updated",
+            WsMsgType::EventFinalized => "event_finalized",
             WsMsgType::Unknown(value) => value.as_str(),
         }
     }
@@ -121,6 +131,11 @@ impl WsMsgType {
             "cfbenchmarks_value_5hz_indexlist" => WsMsgType::CfbenchmarksValue5hzIndexlist,
             "pyth_value" => WsMsgType::PythValue,
             "pyth_value_underlying_list" => WsMsgType::PythValueUnderlyingList,
+            "ebattle_scores" => WsMsgType::EbattleScores,
+            "ebattle_scores_matchlist" => WsMsgType::EbattleScoresMatchlist,
+            "cover_market_lifecycle" => WsMsgType::CoverMarketLifecycle,
+            "milestone_updated" => WsMsgType::MilestoneUpdated,
+            "event_finalized" => WsMsgType::EventFinalized,
             _ => return None,
         })
     }
@@ -162,6 +177,11 @@ impl WsMsgType {
             "cfbenchmarks_value_5hz_indexlist" => WsMsgType::CfbenchmarksValue5hzIndexlist,
             "pyth_value" => WsMsgType::PythValue,
             "pyth_value_underlying_list" => WsMsgType::PythValueUnderlyingList,
+            "ebattle_scores" => WsMsgType::EbattleScores,
+            "ebattle_scores_matchlist" => WsMsgType::EbattleScoresMatchlist,
+            "cover_market_lifecycle" => WsMsgType::CoverMarketLifecycle,
+            "milestone_updated" => WsMsgType::MilestoneUpdated,
+            "event_finalized" => WsMsgType::EventFinalized,
             _ => WsMsgType::Unknown(value),
         }
     }

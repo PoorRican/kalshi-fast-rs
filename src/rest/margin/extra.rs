@@ -103,6 +103,19 @@ pub struct MarginHolidayWindow {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarginMarketScheduleDetails {
     pub kalshi_trading_holidays: Vec<MarginHolidayWindow>,
+    /// Available after schedule synchronization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kalshi_trading_schedule: Option<MarginTradingCronSchedule>,
+}
+
+/// Recurring trading hours as five-field cron expressions (day of week 0 is
+/// Sunday). Empty arrays mean continuous trading except for holiday closures.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarginTradingCronSchedule {
+    /// IANA zone the crons are evaluated in (`America/New_York`).
+    pub timezone: String,
+    pub open_crons: Vec<String>,
+    pub close_crons: Vec<String>,
 }
 
 /// The response itself is a map keyed by market ticker, not an envelope.
@@ -209,6 +222,19 @@ pub struct SetIsolatedExitTriggerRequest {
     pub trail_amount: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trail_bps: Option<i32>,
+    /// Stop-loss (or trailing stop) slippage cap in dollars past the mark.
+    /// Mutually exclusive with `stop_loss_slippage_bps`; an edit that omits
+    /// both keeps the current cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_bps: Option<i32>,
+    /// Take-profit slippage cap in dollars past the take-profit price.
+    /// Mutually exclusive with `take_profit_slippage_bps`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_bps: Option<i32>,
 }
 
 /// `count` and `anchor_order_id` are mutually exclusive. Either makes this an
@@ -232,6 +258,19 @@ pub struct SetCrossExitTriggerRequest {
     pub trail_amount: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trail_bps: Option<i32>,
+    /// Stop-loss (or trailing stop) slippage cap in dollars past the mark.
+    /// Mutually exclusive with `stop_loss_slippage_bps`; an edit that omits
+    /// both keeps the current cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_bps: Option<i32>,
+    /// Take-profit slippage cap in dollars past the take-profit price.
+    /// Mutually exclusive with `take_profit_slippage_bps`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_bps: Option<i32>,
 }
 
 /// At least one bracket leg is required; an omitted leg is cleared.
@@ -241,6 +280,19 @@ pub struct UpdateExitTriggerRequest {
     pub stop_loss_price: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub take_profit_price: Option<String>,
+    /// Stop-loss (or trailing stop) slippage cap in dollars past the mark.
+    /// Mutually exclusive with `stop_loss_slippage_bps`; an edit that omits
+    /// both keeps the current cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_bps: Option<i32>,
+    /// Take-profit slippage cap in dollars past the take-profit price.
+    /// Mutually exclusive with `take_profit_slippage_bps`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_bps: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -267,6 +319,19 @@ pub struct ExitTrigger {
     pub trail_amount: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trail_bps: Option<i32>,
+    /// Stop-loss (or trailing stop) slippage cap in dollars past the mark.
+    /// Mutually exclusive with `stop_loss_slippage_bps`; an edit that omits
+    /// both keeps the current cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_bps: Option<i32>,
+    /// Take-profit slippage cap in dollars past the take-profit price.
+    /// Mutually exclusive with `take_profit_slippage_bps`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_bps: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watermark_price: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -287,6 +352,63 @@ pub enum FCMAssetClass {
     Crypto,
     Equities,
     Metals,
+    Indices,
+    Energy,
+    #[serde(rename = "FX")]
+    Fx,
+}
+
+/// Side of a position moved by an FCM position transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarginPositionSide {
+    Long,
+    Short,
+}
+
+/// Moves a perps position from one of the FCM's subtraders into a subtrader
+/// under the FCM's error account. Kalshi must enable this for the FCM.
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateMarginFCMPositionTransferRequest {
+    /// `{user_id}_{subtrader_suffix}`.
+    pub source_subtrader_id: String,
+    /// `{error_account_id}_{suffix}`.
+    pub target_subtrader_id: String,
+    /// Supply a ticker or market ID; ticker takes precedence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub market_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instrument_type: Option<MarginInstrumentType>,
+    pub side: MarginPositionSide,
+    /// Fixed-point contracts to move.
+    pub count: String,
+    /// Fixed-point dollars per contract, greater than zero.
+    pub price: String,
+    /// UUID making the request idempotent for the source subtrader.
+    pub client_transfer_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateMarginFCMPositionTransferResponse {
+    pub position_transfer_id: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateFCMIMCapRequest {
+    /// Non-negative fixed-point dollars, up to 4 decimals. Zero freezes new risk.
+    pub im_cap: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GetFCMIMCapResponse {
+    /// Absent when no cap is set.
+    #[serde(default)]
+    pub im_cap: Option<String>,
+    /// The total the cap is checked against; it can exceed `im_cap`.
+    #[serde(default)]
+    pub current_im: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -680,6 +802,52 @@ impl KalshiRestClient {
         .await
     }
 
+    pub async fn create_margin_fcm_position_transfer(
+        &self,
+        body: &CreateMarginFCMPositionTransferRequest,
+    ) -> Result<CreateMarginFCMPositionTransferResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/positions/transfers");
+        self.send(Method::POST, &path, Option::<&()>::None, Some(body), true)
+            .await
+    }
+
+    /// The FCM's account-level initial margin cap and the total it is
+    /// checked against.
+    pub async fn get_fcm_im_cap(&self) -> Result<GetFCMIMCapResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/im_cap");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    pub async fn update_fcm_im_cap(
+        &self,
+        body: &UpdateFCMIMCapRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/im_cap");
+        self.send(Method::PUT, &path, Option::<&()>::None, Some(body), true)
+            .await
+    }
+
+    /// Clears the cap. A 500 or timeout does not say whether it was
+    /// cleared: read the cap back before sending the request again.
+    pub async fn delete_fcm_im_cap(&self) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/im_cap");
+        self.send(
+            Method::DELETE,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
     /// Sets the member limit, which cannot raise the effective administrative limit.
     pub async fn update_fcm_notional_risk_limit(
         &self,
@@ -739,11 +907,12 @@ mod tests {
         );
         let update = UpdateExitTriggerRequest {
             stop_loss_price: Some("90.00".into()),
-            take_profit_price: None,
+            stop_loss_slippage_bps: Some(50),
+            ..Default::default()
         };
         assert_eq!(
             serde_json::to_value(update).unwrap(),
-            json!({"stop_loss_price":"90.00"})
+            json!({"stop_loss_price":"90.00", "stop_loss_slippage_bps":50})
         );
         let query = ExitTriggerQuery {
             subaccount: Some(0),

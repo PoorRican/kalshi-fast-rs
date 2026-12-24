@@ -26,6 +26,7 @@ pub struct Trade {
     pub no_price_dollars: FixedPointDollars,
     /// Deprecated 2026-05-07. Use `taker_outcome_side` / `taker_book_side`.
     /// Optional to tolerate eventual removal by the exchange.
+    #[deprecated(note = "use taker_outcome_side and taker_book_side")]
     #[serde(default)]
     pub taker_side: Option<TradeTakerSide>,
     /// Normalized taker outcome side (yes | no).
@@ -80,6 +81,7 @@ pub struct GetHistoricalMarketsParams {
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GetHistoricalFillsParams {
+    /// One ticker, or up to 100 comma-separated tickers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ticker: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -306,6 +308,7 @@ impl KalshiRestClient {
 
 #[cfg(test)]
 mod tests {
+    #![allow(deprecated)]
     use super::*;
 
     #[test]

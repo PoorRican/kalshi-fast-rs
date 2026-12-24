@@ -136,6 +136,7 @@ impl KalshiRestClientBuilder {
         Ok(KalshiRestClient {
             http,
             rest_origin: self.env.rest_origin,
+            rest_read_origin: self.env.rest_read_origin,
             auth: self.auth,
             rate_limiter: Arc::new(RateLimiter::new(self.rate_limit_config)),
             retry_config: self.retry_config,
@@ -179,6 +180,7 @@ impl KalshiRestClientBuilder {
 pub struct KalshiRestClient {
     http: Client,
     rest_origin: Url,
+    rest_read_origin: Option<Url>,
     auth: Option<KalshiAuth>,
     rate_limiter: Arc<RateLimiter>,
     retry_config: RetryConfig,
@@ -230,8 +232,14 @@ impl KalshiRestClient {
         format!("{REST_PREFIX}{endpoint_path}")
     }
 
-    pub(crate) fn build_url(&self, full_path: &str) -> Result<Url, KalshiError> {
-        Ok(self.rest_origin.join(full_path)?)
+    /// `GET` goes to the read host when the environment has one; every other
+    /// method stays on the trading host.
+    pub(crate) fn build_url(&self, method: &Method, full_path: &str) -> Result<Url, KalshiError> {
+        let origin = match (&self.rest_read_origin, method) {
+            (Some(read_origin), &Method::GET) => read_origin,
+            _ => &self.rest_origin,
+        };
+        Ok(origin.join(full_path)?)
     }
 
     pub(crate) fn insert_auth_headers(
@@ -272,7 +280,7 @@ impl KalshiRestClient {
         B: Serialize + ?Sized,
         T: DeserializeOwned,
     {
-        let url = self.build_url(full_path)?;
+        let url = self.build_url(&method, full_path)?;
         let auth = if require_auth {
             Some(
                 self.auth
@@ -580,6 +588,7 @@ mod tests {
             rest_origin,
             ws_url: "ws://127.0.0.1/".to_string(),
             margin_ws_url: "ws://127.0.0.1/".to_string(),
+            rest_read_origin: None,
         }
     }
 
@@ -702,6 +711,46 @@ mod tests {
             }
             other => panic!("unexpected error: {:?}", other),
         }
+    }
+
+    #[tokio::test]
+    async fn get_uses_read_origin_and_writes_stay_on_trading_origin() {
+        let ok = || TestHttpResponse::new(StatusCode::OK, "{}");
+        let (trading_origin, trading_hits, trading) = spawn_http_sequence_server(vec![ok()]).await;
+        let (read_origin, read_hits, read) = spawn_http_sequence_server(vec![ok()]).await;
+        let mut env = test_env(trading_origin);
+        env.rest_read_origin = Some(read_origin);
+        let client = KalshiRestClient::builder(env)
+            .build()
+            .expect("build client");
+
+        let _: serde_json::Value = client
+            .send(
+                Method::GET,
+                "/trade-api/v2/markets",
+                Option::<&()>::None,
+                Option::<&()>::None,
+                false,
+            )
+            .await
+            .expect("GET succeeds");
+        assert_eq!(read_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(trading_hits.load(Ordering::Relaxed), 0);
+
+        let _: serde_json::Value = client
+            .send(
+                Method::POST,
+                "/trade-api/v2/test-post",
+                Option::<&()>::None,
+                Some(&serde_json::json!({})),
+                false,
+            )
+            .await
+            .expect("POST succeeds");
+        assert_eq!(read_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(trading_hits.load(Ordering::Relaxed), 1);
+        trading.await.expect("server").expect("server ok");
+        read.await.expect("server").expect("server ok");
     }
 
     #[tokio::test]

@@ -11,7 +11,9 @@ This applies to WebSockets.
 
 The external API hosts were introduced on 2026-05-07. Use these:
 
-- Live REST root: `https://external-api.kalshi.com/trade-api/v2`
+- Live REST root: `https://external-api.kalshi.com/trade-api/v2` (writes)
+- Live REST read root: `https://external-api-read.kalshi.com/trade-api/v2` (every `GET`, since 2026-12-24)
+- Demo REST read root: `https://external-api-read.demo.kalshi.co/trade-api/v2`
 - Live WebSocket root: `wss://external-api-ws.kalshi.com/trade-api/ws/v2`
 - Demo REST root: `https://external-api.demo.kalshi.co/trade-api/v2`
 - Demo WebSocket root: `wss://external-api-ws.demo.kalshi.co/trade-api/ws/v2`

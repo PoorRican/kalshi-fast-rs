@@ -371,6 +371,159 @@ impl<'a> WsEventFeeUpdateRef<'a> {
     }
 }
 
+/// Cover market lifecycle message (type: "cover_market_lifecycle").
+///
+/// Cover markets are created on request and their tickers start with
+/// `KXRFQ`; `market_lifecycle_v2` leaves them out. A `created` message has no
+/// `additional_metadata`: read title, rules and strike from
+/// `GET /markets/{ticker}`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsCoverMarketLifecycle {
+    pub market_ticker: String,
+    pub event_type: WsMarketLifecycleEventType,
+    /// Only on `created`.
+    #[serde(default)]
+    pub exchange_index: Option<i32>,
+    /// Only on `created`.
+    #[serde(default)]
+    pub open_ts: Option<i64>,
+    /// Only on `created` and `close_date_updated`.
+    #[serde(default)]
+    pub close_ts: Option<i64>,
+    /// Only on `determined`.
+    #[serde(default)]
+    pub determination_ts: Option<i64>,
+    /// Only on `settled`.
+    #[serde(default)]
+    pub settled_ts: Option<i64>,
+    /// Only on `determined`.
+    #[serde(default)]
+    pub result: Option<String>,
+    /// Only on `determined`; fixed-point dollars.
+    #[serde(default)]
+    pub settlement_value: Option<String>,
+    #[serde(default)]
+    pub is_deactivated: Option<bool>,
+    /// An empty string represents an unknown structure.
+    #[serde(default)]
+    pub price_level_structure: Option<String>,
+}
+
+/// Borrowed version of [`WsCoverMarketLifecycle`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsCoverMarketLifecycleRef<'a> {
+    #[serde(borrow)]
+    pub market_ticker: Cow<'a, str>,
+    pub event_type: WsMarketLifecycleEventType,
+    #[serde(default)]
+    pub exchange_index: Option<i32>,
+    #[serde(default)]
+    pub open_ts: Option<i64>,
+    #[serde(default)]
+    pub close_ts: Option<i64>,
+    #[serde(default)]
+    pub determination_ts: Option<i64>,
+    #[serde(default)]
+    pub settled_ts: Option<i64>,
+    #[serde(
+        default,
+        borrow,
+        deserialize_with = "super::deserialize_borrowed_option"
+    )]
+    pub result: Option<Cow<'a, str>>,
+    #[serde(
+        default,
+        borrow,
+        deserialize_with = "super::deserialize_borrowed_option"
+    )]
+    pub settlement_value: Option<Cow<'a, str>>,
+    #[serde(default)]
+    pub is_deactivated: Option<bool>,
+    #[serde(
+        default,
+        borrow,
+        deserialize_with = "super::deserialize_borrowed_option"
+    )]
+    pub price_level_structure: Option<Cow<'a, str>>,
+}
+
+impl<'a> WsCoverMarketLifecycleRef<'a> {
+    pub fn into_owned(self) -> WsCoverMarketLifecycle {
+        WsCoverMarketLifecycle {
+            market_ticker: self.market_ticker.into_owned(),
+            event_type: self.event_type,
+            exchange_index: self.exchange_index,
+            open_ts: self.open_ts,
+            close_ts: self.close_ts,
+            determination_ts: self.determination_ts,
+            settled_ts: self.settled_ts,
+            result: self.result.map(Cow::into_owned),
+            settlement_value: self.settlement_value.map(Cow::into_owned),
+            is_deactivated: self.is_deactivated,
+            price_level_structure: self.price_level_structure.map(Cow::into_owned),
+        }
+    }
+}
+
+/// Milestone update (type: "milestone_updated"), delivered best effort on
+/// `market_lifecycle_v2` when a public milestone field other than
+/// `last_updated_ts` changes.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdated {
+    /// ID used by Get Milestone.
+    pub milestone_id: String,
+    /// The milestone's `last_updated_ts` at this update, in Unix microseconds.
+    pub last_updated_ts_us: i64,
+    /// The complete public milestone at this revision.
+    pub milestone: crate::rest::Milestone,
+}
+
+/// Borrowed version of [`WsMilestoneUpdated`]. The nested milestone is owned.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdatedRef<'a> {
+    #[serde(borrow)]
+    pub milestone_id: Cow<'a, str>,
+    pub last_updated_ts_us: i64,
+    pub milestone: crate::rest::Milestone,
+}
+
+impl<'a> WsMilestoneUpdatedRef<'a> {
+    pub fn into_owned(self) -> WsMilestoneUpdated {
+        WsMilestoneUpdated {
+            milestone_id: self.milestone_id.into_owned(),
+            last_updated_ts_us: self.last_updated_ts_us,
+            milestone: self.milestone,
+        }
+    }
+}
+
+/// Event finalized (type: "event_finalized"), delivered on
+/// `market_lifecycle_v2` after the `settled` message for the event's last
+/// market. Multivariate (`KXMVE`) and cover (`KXRFQ`) events do not emit it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalized {
+    pub event_ticker: String,
+    /// Unix seconds; equal to the last market's `settled_ts`.
+    pub finalized_ts: i64,
+}
+
+/// Borrowed version of [`WsEventFinalized`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalizedRef<'a> {
+    #[serde(borrow)]
+    pub event_ticker: Cow<'a, str>,
+    pub finalized_ts: i64,
+}
+
+impl<'a> WsEventFinalizedRef<'a> {
+    pub fn into_owned(self) -> WsEventFinalized {
+        WsEventFinalized {
+            event_ticker: self.event_ticker.into_owned(),
+            finalized_ts: self.finalized_ts,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

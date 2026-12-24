@@ -9,6 +9,201 @@ For crate versioning policy and bump rules, see [`VERSIONING.md`](VERSIONING.md)
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-24
+
+### Compatibility
+
+- Docs snapshot: 2026-12-24
+- OpenAPI: 3.42.0
+- AsyncAPI: 2.0.0
+- Perps OpenAPI: 0.0.1
+- Perps AsyncAPI: 2.0.0
+- Validated through changelog: 2026-12-24
+- The fetched changelog also publishes entries dated December 31, January 7, 2027 and TBD.
+  Their published schemas are covered without asserting that the behavior is deployed.
+
+### Breaking
+
+- [Rust API] Version bump is minor per `VERSIONING.md` ("Bump `minor` if deprecated or removed
+  upstream fields/endpoints force a breaking Rust API change, if public types or method names
+  change, or if downstream consumers are likely to need code changes").
+- [Rust API] `KalshiEnvironment` has a new public field `rest_read_origin: Option<Url>`; struct
+  literals must set it (`None` keeps every request on `rest_origin`).
+- [Rust API] Removed `Market::expiration_time` (use `latest_expiration_time`) and
+  `Market::functional_strike`; both left the published Market schema on 2026-11-19 / 2026-12-17.
+- [Rust API] Deprecated-but-present fields are now `Option`: `GetBalanceResponse::portfolio_value`,
+  `GetPortfolioRestingOrderTotalValueResponse::total_resting_order_value`, `Settlement::revenue`
+  (were `i64`); `MultivariateEventCollection::{associated_event_tickers, is_ordered,
+  is_single_market_per_event, is_all_yes}` (were `Vec<String>` / `bool`);
+  `GetEventResponse::markets` (was `Vec<Market>`).
+- [Rust API] `GetMarginBalanceResponse::settled_funds` is `Option<String>`: subaccount-restricted
+  API keys do not receive it.
+- [Rust API] New required response fields: `MarketPosition::netting_enabled`,
+  `MarginMarket::{underlying_ticker, reporting_contract_size, minimum_quantity}`,
+  `MarginTrade::is_block_trade`, margin WebSocket `TradeMsg::is_block_trade`. Payloads without
+  them no longer decode.
+- [Rust API] New fields on structs built with literals: `CreateQuoteRequest::allowed_leg_misses`,
+  `GetPositionsParams::sort_by`, `GetIncentiveProgramsParams::{series_ticker, event_ticker}`,
+  `GetMarginTradesParams::is_block_trade`, `instrument_type` on margin create/amend/decrease and
+  order-group requests, exit-trigger slippage caps, and
+  `WsUpdateSubscriptionParamsV2::match_ids`.
+- [Rust API] New enum variants on exhaustively matchable enums: `PaymentType`,
+  `IntraExchangeInstanceTransferStatus::Failed`, `SettlementResult::Unknown`,
+  `MarginSubaccountType`, `FCMAssetClass`, `MarginLastUpdateReason`, `WsChannelV2`, `WsMsgType`,
+  `WsDataMessageV2` / `WsDataMessageRef`, `WsUpdateAction`, `MarginChannel`, `MarginDataMessage`.
+- [Rust API] `MarginMarketStatus::Closed` is replaced by `Finalized`, the published value.
+- [Rust API] `get_margin_markets`, `cancel_margin_order` and the margin order-group
+  delete/reset/trigger/limit methods take `impl Into<..>` parameter types. Existing
+  `None` / `Some(n)` / status arguments still compile.
+
+### Deprecated
+
+- [Rust API] `#[deprecated]` on fields Kalshi flags deprecated but still returns: the
+  cent-denominated `portfolio_value`, `total_resting_order_value`, `Settlement::{revenue, value}`
+  (use the new `*_dollars` fields); the collection flags above; `GetEventResponse::markets`;
+  `EventData::category`; `Market::{title, subtitle}`; REST `Order::{side, action}`,
+  `Fill::{side, action}` and `Trade::taker_side`; `CreateRFQRequest::target_cost_centi_cents`.
+- [Rust API] `KalshiEnvironment::warp_ws_url()` / `margin_warp_ws_url()`; Kalshi deprecated the
+  `warp-ws` hosts in favor of the user hosts.
+
+### Added
+
+- [Rust API] REST `GET` requests are routed to Kalshi's read hosts
+  (`external-api-read.kalshi.com`, `external-api-read.demo.kalshi.co`) while `POST`, `PUT` and
+  `DELETE` stay on the trading hosts. `KalshiEnvironment::with_single_rest_origin()` opts out.
+- [Rust API] `KalshiEnvironment::user_ws_url()` / `margin_user_ws_url()` for the lower-latency
+  `fill` and `user_orders` hosts.
+- [Rust API] Predictions REST: `get_order_group_multipliers`, `update_order_group_multiplier`,
+  `cancel_block_trade_proposal`, `reject_block_trade_proposal`, `get_quote_stats`,
+  `get_incentive_schedules`, `get_dlp_programs`, and the on-request market endpoints
+  `create_weather_point_market`, `get_weather_point_availability`,
+  `create_concert_cancellation_market`, `get_concert_cancellation_availability`, `get_concerts`,
+  `search_concerts`.
+- [Rust API] Perps REST: `get_margin_corporate_action_payment_history`,
+  `create_margin_fcm_position_transfer`, `get_fcm_im_cap`, `update_fcm_im_cap`,
+  `delete_fcm_im_cap`; `tickers` filter on `get_margin_markets`; `MarginInstrumentType` and
+  `MarginWriteScope`; exit-trigger slippage caps; `kalshi_trading_schedule` on market schedules.
+- [Rust API] New response fields: `*_dollars` portfolio values, `allowed_leg_misses` on markets,
+  RFQs and collections, `ApiKey::key_type`, incentive `series_ticker` / `event_ticker`,
+  `MarginOrder::subaccount`, margin market `expiration_ts`, taker volumes, `image_url`, and the
+  pre-open schedule fields.
+- [Rust API] Predictions WebSocket: `cover_market_lifecycle` and `ebattle_scores` channels;
+  `event_finalized`, `milestone_updated`, `cover_market_lifecycle`, `ebattle_scores` and
+  `ebattle_scores_matchlist` messages; `subscribe_matches` / `unsubscribe_matches` / `matchlist`
+  update actions; `allowed_leg_misses` on `rfq_created` and `rfq_batch_created`.
+- [Rust API] Perps WebSocket: `auction` and `exchange_status` channels with
+  `indicative_opening_price`, `auction` and `exchange_status` messages; `subaccount_type` on order,
+  fill and orderbook-delta messages; `is_pre_open` / `pre_open` on lifecycle messages;
+  `SettlementBoundsCancel` and a catch-all `Unknown` update reason.
+- [Rust API] `Default` on `CreateRFQRequest`, `CreateQuoteRequest` and
+  `CreateMarginOrderGroupRequest`, so `..Default::default()` avoids naming deprecated fields.
+
+### Fixed
+
+- [Rust API] Deposits typed `bank_transfer`, `cash_voucher` or `points`, withdrawals typed
+  `bank_transfer`, transfers with status `failed`, settlements with an empty `market_result`,
+  margin markets with status `finalized`, and margin rows typed `managed_isolated` or `swaps`
+  previously failed to decode.
+
+### Changelog mapping (since 2026-11-02)
+
+Dates are the release dates Kalshi publishes. "No change" entries are server-side behavior, error
+text, documentation, or surfaces this crate does not implement (FIX, Clearing Member, SBE).
+
+- Jan 7, 2027 "Clearing Member settlement balances": no change; `/klear-api/v1` is not implemented.
+- Dec 31 "Post only cross cancelled orders removed from GET": no change; reads return 404 as
+  `KalshiError::Http`, and `PostOnlyCrossCancel` is already a WebSocket update reason.
+- Dec 24 "Move all REST GET requests to the new read endpoints": read-host routing above.
+- Dec 24 "Cancel All Orders rate limit": no change; server-side limit.
+- Dec 24 "SBE v2 microsecond timestamps": no change; binary subprotocols and FIX are not
+  implemented, and WebSocket JSON is unchanged.
+- Dec 24 "DECREASE_POSITION_ONLY readable message", "order_in_progress", "RFQ detail reads
+  require list access", "rfq_cost_exceeds_limit": no change; error codes surface as strings in
+  `KalshiError::Http`.
+- Dec 24 "Order amendments require both quantity and price": no change; `AmendOrderV2Request` and
+  `AmendMarginOrderRequest` already require both, matching the YAML (see the Dec 10 entry below).
+- Dec 24 "Points deposit type": `PaymentType::Points` plus an `Unknown` fallback.
+- Dec 17 "Historical data cutoff 60 to 35 days": no change; read `get_historical_cutoff`.
+- Dec 17 "FIX Text (58) on IOC orders": no change; FIX.
+- Dec 17 "Slippage caps on exit triggers": slippage fields on exit-trigger requests and
+  `ExitTrigger`.
+- Dec 17 "Subaccount on perps orders": `MarginOrder::subaccount`.
+- Dec 17 "strike_period omitted / functional_strike removed / deprecation flags":
+  `functional_strike` removed; collection flags and `GetEventResponse::markets` deprecated and
+  optional; `EventData::strike_period` was already optional.
+- Dec 17 "Error response body declared under `error`": no change; both the wrapped and top-level
+  bodies were already parsed.
+- Dec 17 "limit capped on RFQ, quote and collection listings": no change; pagers already follow
+  `cursor`, and the crate does not validate these limits client-side.
+- Dec 17 "Order group market multipliers": multiplier endpoints above.
+- Dec 15 / Nov 27 "Decimal order entry rollout dates": no change; schedule only.
+- Dec 10 "reporting_contract_size": `MarginMarket::reporting_contract_size`.
+- Dec 10 "Specs declare existing 4xx/5xx responses; new deposit/withdrawal types":
+  `PaymentType::{BankTransfer, CashVoucher}`; status codes need no change.
+- Dec 10 "NewOrderSingle AllocAccount", "SecurityStatusRequest snapshot", "FIX Tag 58
+  cancellation reasons": no change; FIX.
+- Dec 10 "tickers on GET /margin/markets": `GetMarginMarketsParams::tickers`.
+- Dec 10 "event_finalized": `WsDataMessageV2::EventFinalized`.
+- Dec 10 "rfq_creation_blocked": no change; error code.
+- Dec 10 "Quote burst and quote stats": `get_quote_stats`.
+- Dec 10 "allowed_leg_misses on collections": `MultivariateEventCollection::allowed_leg_misses`.
+- Dec 10 "Amend no longer requires price": no change. The YAML still lists `price` as required on
+  both amend requests and the Dec 24 entry reinstates it, so the request types keep it required.
+- Dec 10 "GET /dlp_programs": `get_dlp_programs`.
+- Dec 4 "allowed_leg_misses on combo markets and RFQs": fields on `Market`, `RFQ`,
+  `CreateQuoteRequest`, and WebSocket `rfq_created` / `rfq_batch_created`. RFQ batch REST endpoints
+  remain `x-excluded` and unimplemented.
+- Dec 3 "value_dollars / revenue_dollars on settlements" and "portfolio_value_dollars /
+  total_resting_order_value_dollars": new fields; cent fields deprecated and optional.
+- Dec 3 "managed_isolated subaccount type": `MarginSubaccountType::ManagedIsolated` in REST and
+  on WebSocket order, fill and orderbook-delta messages.
+- Dec 3 "FIX RFQ batch messages", "RFQBatchId on FIX children", "KalshiRFQ sharding": no change; FIX.
+- Dec 3 "milestone_updated": `WsDataMessageV2::MilestoneUpdated`.
+- Dec 3 "Binary (SBE) WebSocket data": no change; opt-in subprotocol, JSON remains the default.
+- Dec 3 "expiration_ts on margin markets", "taker_long/short_volume_24h": `MarginMarket` fields.
+- Dec 3 "X-Retry-After on quote_timed_out", "is_ordered always false", "Stable 400 codes and
+  details": no change beyond deprecating `is_ordered`.
+- Dec 3 "Failed intra-exchange transfers": `IntraExchangeInstanceTransferStatus::Failed`.
+- Nov 26 "sort_by=event_ticker": `GetPositionsParams::sort_by`.
+- Nov 26 "Corporate action payment history": `get_margin_corporate_action_payment_history`.
+- Nov 26 "Concert market resolution", "per-account creation limits", "7-day concert window",
+  "KXRFQ creator obscuring", "side validation codes", "exit-trigger breach codes", "weather
+  market time zone": no change; settlement rules and error codes.
+- Nov 26 "Comma-separated tickers on GET /historical/fills": no change; `ticker` is a string.
+- Nov 26 "KalshiRFQ listener mode": no change; FIX.
+- Nov 26 "Weather windows across midnight": `end_date` and `max_window_*` on the weather types.
+- Nov 19 "Weather locations no longer snap to grid": no change; response coordinates are modeled.
+- Nov 19 "swaps subaccount type": `MarginSubaccountType::Swaps`, `MarginInstrumentType`.
+- Nov 19 "Empty market_id and clock 0 on orderbook snapshots": no change; `market_id` is a string
+  and `clock` an optional integer. Identify such markets by `market_ticker`.
+- Nov 19 "NUL bytes return 400": no change.
+- Nov 19 "On-request concert markets": concert endpoints above (published, not live).
+- Nov 19 "Rate limit headers": no change; `Retry-After` handling falls back to backoff when a 429
+  omits it. The headers are not surfaced.
+- Nov 19 "expected_expiration_time capped": documented on the field.
+- Nov 19 "expiration_time removed from markets": `Market::expiration_time` removed.
+- Nov 19 "Overnight equities price band": `MarginLastUpdateReason::SettlementBoundsCancel`.
+- Nov 19 "Incentive schedules and program filters": `get_incentive_schedules`, new filters and
+  fields.
+- Nov 12 "User hosts replace warp-ws": `user_ws_url()`; warp helpers deprecated.
+- Nov 12 "Subaccount-restricted keys on margin balance": `settled_funds` optional.
+- Nov 12 "MDExecID", "Security Status token cost": no change; FIX.
+- Nov 12 "Cache-Control on market and event reads", "balance documentation", "RFQ refusal codes",
+  "insufficient_shard_balance details", "MCP read scopes": no change.
+- Nov 12 "On-request weather markets": weather endpoints above.
+- Nov 12 "key_type on API keys": `ApiKey::key_type`.
+- Nov 12 "ebattle_scores channel": channel, messages and match actions above.
+- Nov 12 "Margin lifecycle on trading hours": no change; message shape unchanged.
+- Nov 11 "minimum_quantity": `MarginMarket::minimum_quantity`.
+- Nov 5 "KXRFQ markets left out of unscoped subscriptions and listings": no change to requests;
+  `WsChannelV2::CoverMarketLifecycle` carries their lifecycle.
+- Nov 5 "Perps price band changes sides", "FIX mass cancel on restricted keys": no change.
+- Nov 5 "netting_enabled on positions": `MarketPosition::netting_enabled`.
+- TBD "Pre-open sessions", "is_auction_trade", "auction channel", "pre-open lifecycle fields":
+  modeled as published; the not-yet-live flags are `Option`.
+- TBD "stock_perps_confirmation_required", "stock_perps_application_required": no change; error
+  codes.
+
 ## [0.11.0] - 2026-11-03
 
 ### Compatibility

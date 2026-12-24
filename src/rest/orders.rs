@@ -74,10 +74,10 @@ pub struct Order {
     pub user_id: String,
     pub client_order_id: String,
     pub ticker: String,
-    /// Deprecated by the API; use `outcome_side` or `book_side`.
+    #[deprecated(note = "use outcome_side")]
     #[serde(default)]
     pub side: Option<YesNo>,
-    /// Deprecated by the API; use `outcome_side` or `book_side`.
+    #[deprecated(note = "use book_side")]
     #[serde(default)]
     pub action: Option<BuySell>,
     /// Normalized outcome side (yes | no).
@@ -215,6 +215,30 @@ pub struct UpdateOrderGroupLimitRequest {
     pub contracts_limit: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contracts_limit_fp: Option<FixedPointCount>,
+}
+
+/// How much one market's fills count toward order group limits.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    pub subaccount_number: u32,
+    /// Contracts added to the group's rolling 15-second total per contract
+    /// matched in this market; `0` exempts the market.
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    /// 0 to 10,000. `1` restores the default and `0` exempts the market.
+    pub multiplier: u32,
 }
 
 // ---------------------------------------------------------------------------
@@ -471,6 +495,36 @@ impl KalshiRestClient {
             true,
         )
         .await
+    }
+
+    /// List the order group multipliers set by the caller. Markets left at
+    /// the default of 1 are not listed. Omit `subaccount` for all subaccounts.
+    ///
+    /// **Requires auth.** Prediction markets only.
+    pub async fn get_order_group_multipliers(
+        &self,
+        subaccount: Option<u32>,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Set how much one market's fills count toward order group limits for a
+    /// subaccount (defaults to subaccount 0). Applies to fills after the
+    /// update and is cleared when the market settles.
+    ///
+    /// **Requires auth.**
+    pub async fn update_order_group_multiplier(
+        &self,
+        subaccount: Option<u32>,
+        body: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::PUT, &path, Some(&params), Some(&body), true)
+            .await
     }
 
     pub async fn get_order_groups(
@@ -783,5 +837,25 @@ mod tests {
         assert_eq!(group.orders, ["order-1", "order-2"]);
         assert_eq!(group.contracts_limit_fp.as_deref(), Some("100.00"));
         assert_eq!(group.exchange_index, Some(2));
+    }
+
+    #[test]
+    fn order_group_multipliers_round_trip() {
+        let body = UpdateOrderGroupMultiplierRequest {
+            market_ticker: "KXHIGHNY-26DEC25-T60".into(),
+            multiplier: 0,
+        };
+        assert_eq!(
+            serde_json::to_value(body).unwrap(),
+            json!({ "market_ticker": "KXHIGHNY-26DEC25-T60", "multiplier": 0 })
+        );
+        let listed: GetOrderGroupMultipliersResponse = serde_json::from_value(json!({
+            "order_group_multipliers": [{
+                "market_ticker": "M", "subaccount_number": 0, "multiplier": 10000,
+                "exchange_index": 1, "last_updated_ts": "2026-12-17T00:00:00Z"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(listed.order_group_multipliers[0].multiplier, 10000);
     }
 }

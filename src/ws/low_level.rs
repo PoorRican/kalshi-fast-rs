@@ -423,6 +423,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{}", addr),
             margin_ws_url: format!("ws://{}", addr),
+            rest_read_origin: None,
         };
         let mut client =
             WsLowLevelClient::<EventContractProtocol>::connect_authenticated(env, auth)
@@ -441,6 +442,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{}", addr),
             margin_ws_url: format!("ws://{}", addr),
+            rest_read_origin: None,
         }
     }
 

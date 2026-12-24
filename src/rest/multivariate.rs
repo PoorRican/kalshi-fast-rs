@@ -66,11 +66,24 @@ pub struct MultivariateEventCollection {
     pub close_date: String,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub associated_events: Vec<AssociatedEvent>,
-    #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
-    pub associated_event_tickers: Vec<String>,
-    pub is_ordered: bool,
-    pub is_single_market_per_event: bool,
-    pub is_all_yes: bool,
+    #[deprecated(note = "use associated_events")]
+    #[serde(default)]
+    pub associated_event_tickers: Option<Vec<String>>,
+    /// Always `false`; combo legs can be submitted in any order.
+    #[deprecated(note = "legacy field, always false")]
+    #[serde(default)]
+    pub is_ordered: Option<bool>,
+    #[deprecated(note = "always false; read size_min/size_max in associated_events")]
+    #[serde(default)]
+    pub is_single_market_per_event: Option<bool>,
+    #[deprecated(note = "always false; read is_yes_only in associated_events")]
+    #[serde(default)]
+    pub is_all_yes: Option<bool>,
+    /// How many selected legs may lose while a combo from this collection
+    /// still pays Yes; `0` is a standard collection. Omitted only when the
+    /// rule cannot be read: do not treat `None` as standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     pub size_min: i32,
     pub size_max: i32,
     pub functional_description: String,
@@ -195,5 +208,48 @@ impl KalshiRestClient {
             }
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(deprecated)]
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn collection_carries_leg_miss_rule_and_optional_deprecated_fields() {
+        let mut collection = json!({
+            "allowed_leg_misses": 2,
+            "associated_event_tickers": ["E"],
+            "associated_events": [{"active_quoters": [], "is_yes_only": false,
+                                   "size_max": 1, "ticker": "E"}],
+            "close_date": "2027-11-03T15:00:00Z",
+            "collection_ticker": "KXMVECROSSCATEGORY-2MISS-R",
+            "description": "d", "exchange_index": 1, "functional_description": "f",
+            "is_all_yes": false, "is_ordered": false, "is_single_market_per_event": false,
+            "open_date": "2027-01-01T00:00:00Z",
+            "price_level_structure": "center_deci_edge_centi_cent",
+            "price_ranges": [{"end": "0.0100", "start": "0.0000", "step": "0.0001"}],
+            "series_ticker": "S", "size_max": 8, "size_min": 4, "title": "t"
+        });
+        let parsed: MultivariateEventCollection =
+            serde_json::from_value(collection.clone()).unwrap();
+        assert_eq!(parsed.allowed_leg_misses, Some(2));
+        assert_eq!(parsed.is_ordered, Some(false));
+        let object = collection.as_object_mut().unwrap();
+        for key in [
+            "allowed_leg_misses",
+            "associated_event_tickers",
+            "is_all_yes",
+            "is_ordered",
+            "is_single_market_per_event",
+        ] {
+            object.remove(key);
+        }
+        let trimmed: MultivariateEventCollection = serde_json::from_value(collection).unwrap();
+        assert_eq!(trimmed.allowed_leg_misses, None);
+        assert_eq!(trimmed.associated_event_tickers, None);
+        assert_eq!(trimmed.is_all_yes, None);
     }
 }

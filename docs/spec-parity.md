@@ -16,8 +16,10 @@ AsyncAPI `info.version`; the snapshot date matters.
   Deprecated unnested quote-detail aliases are deliberately replaced by the
   canonical RFQ-scoped operations; retired order mutations, announcements and
   multivariate lookups are removed rather than shimmed.
-- The November 2 snapshot includes November 5 and TBD changelog entries.
-  Published parsing/subscription support is not evidence of their live rollout.
+- The December 24 snapshot includes December 31, January 7, 2027 and TBD
+  changelog entries (on-request concert markets, perps pre-open sessions and
+  opening auctions). Published parsing/subscription support is not evidence of
+  their live rollout.
   [Settlement floors](https://docs.kalshi.com/getting_started/settlement_bounds.md)
   are explicitly not live yet; their metadata does not authorize floor trading.
 
@@ -56,13 +58,35 @@ AsyncAPI `info.version`; the snapshot date matters.
   identity stays a string. `GET /account/endpoint_costs` is public as specified;
   its costs are tokens, not requests per second.
 
-- Deprecated-but-present fields (`no_sub_title`, Perps `exchange_index`, and
-  legacy WebSocket direction and timestamp fields) are `Option` plus
-  `#[deprecated]`, even where the spec lists them as required, so their eventual
-  removal is not a second break. Perps ignores `exchange_index`; order groups can
-  hold orders on any Perps market.
-- Fill/order-only `warp-ws` hosts are documented in prose, not the AsyncAPI;
-  `KalshiEnvironment::warp_ws_url()` is a convenience, not a spec-derived value.
+- Deprecated-but-present fields are `Option` plus `#[deprecated]`, even where
+  the spec lists them as required, so their eventual removal is not a second
+  break: `no_sub_title`, market `title`/`subtitle`, Perps `exchange_index`,
+  legacy REST and WebSocket direction and timestamp fields, the cent-valued
+  `portfolio_value`, `total_resting_order_value` and settlement
+  `revenue`/`value`, the legacy collection flags, and the top-level `markets`
+  on Get Event. The cent fields round down, so read the `*_dollars` fields: a
+  sub-cent scalar payout reads `0` in cents. Perps ignores `exchange_index`.
+- Required fields tied to an unlaunched (TBD) rollout are `Option` so hosts
+  that predate them still decode: `is_pre_open` on the perps schedule and
+  lifecycle message, and `MarginTrade::is_auction_trade`. Required fields from
+  dated releases (`netting_enabled`, `underlying_ticker`,
+  `reporting_contract_size`, `minimum_quantity`, `is_block_trade`) are required
+  in Rust too.
+- `allowed_leg_misses` is omitted when a combo's rule cannot be read. `None` on
+  a combo market, RFQ or collection is "unknown", never "standard".
+- The changelog briefly made `price` optional on amend requests (December 10)
+  and then required both `count` and `price` (December 24). The YAML lists both
+  as required, so the request types do too; repeat the current value to keep it.
+- REST reads and writes use different hosts. `GET` goes to
+  `rest_read_origin` when the environment has one and everything else to
+  `rest_origin`; a 429 on a read is retried on the read host only. The read
+  and user WebSocket hosts are documented in prose, not in the specs' server
+  lists, so `rest_read_origin`, `user_ws_url()` and `margin_user_ws_url()` are
+  conveniences rather than spec-derived values. The `warp-ws` helpers remain
+  for the deprecated hosts.
+- Perps `instrument_type` (`future` by default, `swap` for margin event
+  contracts) travels in the body on create, amend and decrease but in the
+  query on cancel and order-group writes; `MarginWriteScope` carries the latter.
 
 ## Subscription semantics
 
@@ -78,6 +102,13 @@ AsyncAPI `info.version`; the snapshot date matters.
   [orderbook updates](https://docs.kalshi.com/websockets/orderbook-updates.md)
   for same-SID repeated subscriptions and recovery rules.
 
+- An `ebattle_scores` subscription is empty until `subscribe_matches` is sent,
+  and the match filter is not part of `subscribe`. Reconnect replay restores
+  the channel but not the filter: send `subscribe_matches` again after a
+  reconnect. `cover_market_lifecycle` accepts no market filter or updates.
+- The perps `exchange_status` channel has no snapshot; read
+  `GET /margin/exchange/status` after subscribing and after every reconnect.
+
 ## Verification boundaries
 
 Deterministic behavior checks cover parsing, command validation, subscription
@@ -87,13 +118,14 @@ and authenticated subscriptions exercise the exchange independently; offline
 tests and schema alignment do not prove production deployment or write-path
 qualification. Never use `--all-features` as an offline test command.
 
-The November 2 refresh directly exercised public demo REST market, event,
-series, multi-orderbook, trade, event-fee-change and historical-cutoff reads.
-It also replayed 45 published event-contract and 3 published margin server
-examples, plus 12 captured control/orderbook frames. Published-example replay
-is not live-feed qualification.
+The December 24 refresh read public production endpoints on the read host
+(incentive schedules and programs, DLP programs, weather and concert
+availability, collections, nested events, and perps markets, schedules and
+trades) to confirm the new shapes. Demo hosts were unreachable from the
+refresh environment, so no demo read ran. New WebSocket messages are covered
+by replaying the published payload shapes, which is not live-feed
+qualification.
 
-Authenticated demo REST and WebSocket probes could not run because this
-checkout lacked `.env.test` and `test_key.pem`, with no authentication
-variables set. No order, quote, funding or administrative mutation was
-exercised; authenticated and perps runtime qualification remains separate.
+No authenticated REST or WebSocket call ran, and no order, quote, funding or
+administrative mutation was exercised; authenticated and perps runtime
+qualification remains separate.

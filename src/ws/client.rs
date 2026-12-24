@@ -529,6 +529,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{}", addr),
             margin_ws_url: format!("ws://{}", addr),
+            rest_read_origin: None,
         }
     }
     fn ticker_frame(market_ticker: &str, market_id: &str, sequence: u64) -> String {
@@ -651,6 +652,7 @@ mod tests {
                 send_initial_snapshot: None,
                 index_ids: None,
                 underlying_tickers: None,
+                match_ids: None,
             })
             .await
             .expect("update");
@@ -770,6 +772,7 @@ mod tests {
                 send_initial_snapshot: None,
                 index_ids: None,
                 underlying_tickers: None,
+                match_ids: None,
             })
             .await
             .expect("update after reconnect");
@@ -921,6 +924,7 @@ mod tests {
                 send_initial_snapshot: None,
                 index_ids: None,
                 underlying_tickers: None,
+                match_ids: None,
             })
             .await
             .expect("update");
@@ -979,6 +983,7 @@ mod tests {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{}", addr),
             margin_ws_url: format!("ws://{}", addr),
+            rest_read_origin: None,
         };
         let config = WsReconnectConfig {
             max_retries: None,
