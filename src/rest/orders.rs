@@ -76,9 +76,11 @@ pub struct Order {
     pub ticker: String,
     /// Deprecated by the API; use `outcome_side` or `book_side`.
     #[serde(default)]
+    #[deprecated(note = "use outcome_side or book_side")]
     pub side: Option<YesNo>,
     /// Deprecated by the API; use `outcome_side` or `book_side`.
     #[serde(default)]
+    #[deprecated(note = "use outcome_side or book_side")]
     pub action: Option<BuySell>,
     /// Normalized outcome side (yes | no).
     pub outcome_side: YesNo,
@@ -422,7 +424,69 @@ struct SubaccountOnlyQuery {
     subaccount: Option<u32>,
 }
 
+/// A per-market weight applied to fills counted toward order group limits.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    /// 0 for primary, 1-63 for subaccounts.
+    pub subaccount_number: u32,
+    /// Contracts added to an order group's rolling 15-second total for each
+    /// contract filled in this market (0 to 10,000; 0 exempts the market).
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    #[serde(
+        default,
+        deserialize_with = "crate::types::deserialize_null_as_empty_vec"
+    )]
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    pub multiplier: u32,
+}
+
+/// `subaccount` query for the order group multiplier endpoints. Omitted on
+/// the list call it means all subaccounts; on the update call it means 0.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct OrderGroupMultiplierParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subaccount: Option<u32>,
+}
+
 impl KalshiRestClient {
+    /// List per-market order group multipliers (prediction markets only).
+    ///
+    /// **Requires auth.**
+    pub async fn get_order_group_multipliers(
+        &self,
+        params: OrderGroupMultiplierParams,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Set a market's order group multiplier. Applies to fills after the
+    /// update and is cleared when the market settles.
+    ///
+    /// **Requires auth.**
+    pub async fn update_order_group_multiplier(
+        &self,
+        params: OrderGroupMultiplierParams,
+        body: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        self.send(Method::PUT, &path, Some(&params), Some(&body), true)
+            .await
+    }
+
     /// List orders with optional filters. Supports cursor pagination.
     ///
     /// **Requires auth.**

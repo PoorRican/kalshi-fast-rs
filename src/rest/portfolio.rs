@@ -33,7 +33,13 @@ pub struct IndexedBalance {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetBalanceResponse {
     pub balance: i64,
-    pub portfolio_value: i64,
+    /// Whole cents, rounded down. Deprecated upstream (2026-12-03) with no removal date.
+    #[serde(default)]
+    #[deprecated(note = "whole cents, rounded down; use portfolio_value_dollars")]
+    pub portfolio_value: Option<i64>,
+    /// On every current response; not listed as required in the schema.
+    #[serde(default)]
+    pub portfolio_value_dollars: Option<FixedPointDollars>,
     pub updated_ts: i64,
     pub balance_dollars: FixedPointDollars,
     /// Omitted for subaccount-restricted API keys.
@@ -47,6 +53,13 @@ pub enum SettlementStatusFilter {
     Unsettled,
     Settled,
     All,
+}
+
+/// `sort_by` values accepted by `GET /portfolio/positions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PositionsSortBy {
+    EventTicker,
 }
 
 /// GET /portfolio/positions query params
@@ -76,6 +89,9 @@ pub struct GetPositionsParams {
     pub subaccount: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settlement_status: Option<SettlementStatusFilter>,
+    /// Order event groups by ticker ascending instead of the default ordering.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort_by: Option<PositionsSortBy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exchange_index: Option<i32>,
 }
@@ -103,6 +119,11 @@ pub struct MarketPosition {
     pub realized_pnl_dollars: FixedPointDollars,
     pub fees_paid_dollars: FixedPointDollars,
     pub last_updated_ts: String,
+    /// Whether netting applies to this position's event. Fixed at the
+    /// subaccount's first order in the event, so it can differ from the
+    /// subaccount's current netting setting. `None` only on pre-2026-11-05 payloads.
+    #[serde(default)]
+    pub netting_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -144,6 +165,10 @@ pub enum SettlementResult {
     Yes,
     No,
     Scalar,
+    /// The empty string the schema lists for a settlement with no recorded
+    /// result.
+    #[serde(rename = "")]
+    Unspecified,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -156,11 +181,22 @@ pub struct Settlement {
     pub yes_total_cost_dollars: FixedPointDollars,
     pub no_count_fp: FixedPointCount,
     pub no_total_cost_dollars: FixedPointDollars,
-    pub revenue: i64,
+    /// Whole cents, rounded down. Deprecated upstream (2026-12-03) with no removal date.
+    #[serde(default)]
+    #[deprecated(note = "whole cents, rounded down; use revenue_dollars")]
+    pub revenue: Option<i64>,
+    /// Exact total payout. On every current response; not listed as required.
+    #[serde(default)]
+    pub revenue_dollars: Option<FixedPointDollars>,
     pub settled_time: String,
     pub fee_cost: FixedPointDollars,
     #[serde(default)]
+    #[deprecated(note = "whole cents, rounded down; use value_dollars")]
     pub value: Option<i64>,
+    /// Exact payout of one YES contract. Omitted when the market has no
+    /// recorded settlement value, which is not a payout of `"0.0000"`.
+    #[serde(default)]
+    pub value_dollars: Option<FixedPointDollars>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -198,9 +234,11 @@ pub struct Fill {
     pub market_ticker: String,
     /// Deprecated; use `outcome_side`.
     #[serde(default)]
+    #[deprecated(note = "use outcome_side")]
     pub side: Option<YesNo>,
     /// Deprecated; use `book_side`.
     #[serde(default)]
+    #[deprecated(note = "use book_side")]
     pub action: Option<BuySell>,
     pub outcome_side: YesNo,
     pub book_side: BookSide,
@@ -263,7 +301,13 @@ pub struct GetFillsResponse {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetPortfolioRestingOrderTotalValueResponse {
-    pub total_resting_order_value: i64,
+    /// Whole cents, rounded down. Deprecated upstream (2026-12-03) with no removal date.
+    #[serde(default)]
+    #[deprecated(note = "whole cents, rounded down; use total_resting_order_value_dollars")]
+    pub total_resting_order_value: Option<i64>,
+    /// On every current response; not listed as required in the schema.
+    #[serde(default)]
+    pub total_resting_order_value_dollars: Option<FixedPointDollars>,
     pub resting_order_value_breakdown: Vec<IndexedBalance>,
 }
 /// Exchange instance between which funds may be transferred.
@@ -310,6 +354,9 @@ pub struct IntraExchangeInstanceTransferResponse {
 pub enum IntraExchangeInstanceTransferStatus {
     Pending,
     Complete,
+    /// Refused after it was requested: the amount returned to the source
+    /// balance and never reached the destination.
+    Failed,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -420,6 +467,14 @@ pub enum PaymentType {
     Crypto,
     Debit,
     Apm,
+    BankTransfer,
+    /// Deposits only.
+    CashVoucher,
+    /// Deposits only: funded with a partner's loyalty points.
+    Points,
+    /// A payment type published after this crate version.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -918,6 +973,7 @@ mod tests {
         assert!(serde_json::from_value::<PaymentStatus>(json!("unknown")).is_err());
     }
     #[test]
+    #[allow(deprecated)]
     fn settlement_value_is_nullable_but_result_and_lists_are_not() {
         let settlement: Settlement = serde_json::from_value(json!({
             "ticker": "T", "exchange_index": 1, "event_ticker": "E",
@@ -960,8 +1016,12 @@ mod tests {
             transfer.status,
             IntraExchangeInstanceTransferStatus::Complete
         );
+        let mut failed = value.clone();
+        failed["status"] = json!("failed");
+        let failed: IntraExchangeInstanceTransfer = serde_json::from_value(failed).unwrap();
+        assert_eq!(failed.status, IntraExchangeInstanceTransferStatus::Failed);
         let mut bad = value;
-        bad["status"] = json!("failed");
+        bad["status"] = json!("bogus");
         assert!(serde_json::from_value::<IntraExchangeInstanceTransfer>(bad).is_err());
     }
 }

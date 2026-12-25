@@ -3,8 +3,13 @@
 ## Spec Notes
 - Spec notes: `docs/spec-parity.md`
 
-The unreleased `0.11.0` refresh is source-breaking (deprecated `no_sub_title` and
-Perps `exchange_index` are now optional and `#[deprecated]`) on top of the `0.10.0` cutover. The
+The unreleased `0.12.0` refresh is source-breaking on top of `0.11.0`: removed
+market `expiration_time`/`functional_strike`, newly deprecated whole-cent and
+legacy fields that are now optional and `#[deprecated]`, and new enum variants.
+REST `GET` requests now go to Kalshi's read hosts
+(`KalshiRestClientBuilder::with_read_host_routing(false)` opts out), and the
+per-user WebSocket hosts are `KalshiEnvironment::user_ws_url()` /
+`margin_user_ws_url()`. The
 compatibility tuple in [`CHANGELOG.md`](../CHANGELOG.md) records the exact
 published Predictions and perps specifications, rather than treating the crate
 version or unchanged AsyncAPI version as a freshness signal.

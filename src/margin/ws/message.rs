@@ -22,6 +22,12 @@ pub enum MarginDataMessage {
     OrderbookSnapshot(MarginEnvelope<OrderbookSnapshotMsg>),
     CorporateActionsDelta(MarginEnvelope<CorporateActionsDeltaMsg>),
     MarketLifecycleV2(MarginEnvelope<MarketLifecycleV2Msg>),
+    /// `auction` channel: indicative opening price during a pre-open session.
+    IndicativeOpeningPrice(MarginEnvelope<IndicativeOpeningPriceMsg>),
+    /// `auction` channel: result of an opening auction.
+    Auction(MarginEnvelope<AuctionMsg>),
+    /// `exchange_status` channel: exchange-wide pause or resume.
+    ExchangeStatus(MarginEnvelope<ExchangeStatusMsg>),
     // -- control messages ----------------------------------------------------
     Subscribed {
         id: Option<u64>,
@@ -109,6 +115,9 @@ impl MarginDataMessage {
             Self::OrderbookSnapshot(e) => e.sending_ts_ms,
             Self::CorporateActionsDelta(e) => e.sending_ts_ms,
             Self::MarketLifecycleV2(e) => e.sending_ts_ms,
+            Self::IndicativeOpeningPrice(e) => e.sending_ts_ms,
+            Self::Auction(e) => e.sending_ts_ms,
+            Self::ExchangeStatus(e) => e.sending_ts_ms,
             Self::Subscribed { sending_ts_ms, .. }
             | Self::Unsubscribed { sending_ts_ms, .. }
             | Self::Ok { sending_ts_ms, .. }
@@ -143,6 +152,12 @@ enum MarginWireMessage {
     CorporateActionsDelta(SequencedMarginEnvelope<CorporateActionsDeltaMsg>),
     #[serde(rename = "market_lifecycle_v2")]
     MarketLifecycleV2(SequencedMarginEnvelope<MarketLifecycleV2Msg>),
+    #[serde(rename = "indicative_opening_price")]
+    IndicativeOpeningPrice(MarginEnvelope<IndicativeOpeningPriceMsg>),
+    #[serde(rename = "auction")]
+    Auction(MarginEnvelope<AuctionMsg>),
+    #[serde(rename = "exchange_status")]
+    ExchangeStatus(MarginEnvelope<ExchangeStatusMsg>),
     #[serde(rename = "subscribed")]
     Subscribed {
         id: Option<u64>,
@@ -195,6 +210,9 @@ impl From<MarginWireMessage> for MarginDataMessage {
             MarginWireMessage::OrderGroupUpdates(e) => Self::OrderGroupUpdates(e.into()),
             MarginWireMessage::CorporateActionsDelta(e) => Self::CorporateActionsDelta(e.into()),
             MarginWireMessage::MarketLifecycleV2(e) => Self::MarketLifecycleV2(e.into()),
+            MarginWireMessage::IndicativeOpeningPrice(e) => Self::IndicativeOpeningPrice(e),
+            MarginWireMessage::Auction(e) => Self::Auction(e),
+            MarginWireMessage::ExchangeStatus(e) => Self::ExchangeStatus(e),
             MarginWireMessage::Subscribed {
                 id,
                 sid,
@@ -374,6 +392,24 @@ pub enum MarginLastUpdateReason {
     Trade,
     PostOnlyCrossCancel,
     ReduceOnlyCancel,
+    /// Resting order canceled when the overnight equities price band took
+    /// effect or moved.
+    SettlementBoundsCancel,
+}
+
+/// Subaccount kind on Perps order, fill and orderbook-delta messages.
+/// Present only when the subaccount number is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarginWsSubaccountType {
+    Cross,
+    Isolated,
+    /// A market's isolated subaccount (64-4095); reported instead of
+    /// `isolated` since 2026-12-03.
+    ManagedIsolated,
+    /// A subaccount type published after this crate version.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -432,6 +468,9 @@ pub struct OrderbookDeltaMsg {
     pub client_order_id: Option<String>,
     #[serde(default)]
     pub subaccount: Option<i64>,
+    /// Present only when the subaccount number is.
+    #[serde(default)]
+    pub subaccount_type: Option<MarginWsSubaccountType>,
     #[serde(default)]
     pub ts_ms: Option<i64>,
 }
@@ -491,6 +530,10 @@ pub struct TradeMsg {
     pub count: String,
     pub taker_side: MarginSide,
     pub ts_ms: i64,
+    /// True if matched off book as a block trade. Listed as required; kept
+    /// optional so frames that predate the field still decode.
+    #[serde(default)]
+    pub is_block_trade: Option<bool>,
 }
 
 // ---------------------------------------------------------------------------
@@ -513,6 +556,9 @@ pub struct FillMsg {
     pub post_position: String,
     #[serde(default)]
     pub subaccount: Option<i64>,
+    /// Present only when the subaccount number is.
+    #[serde(default)]
+    pub subaccount_type: Option<MarginWsSubaccountType>,
     pub order_source: MarginOrderSource,
 }
 
@@ -544,6 +590,9 @@ pub struct UserOrderMsg {
     pub last_update_reason: Option<MarginLastUpdateReason>,
     #[serde(default)]
     pub subaccount_number: Option<i64>,
+    /// Present only when the subaccount number is.
+    #[serde(default)]
+    pub subaccount_type: Option<MarginWsSubaccountType>,
     pub order_source: MarginOrderSource,
 }
 
@@ -655,6 +704,58 @@ pub struct MarketLifecycleV2Msg {
     pub market_ticker: String,
     pub event_type: MarginMarketLifecycleEventType,
     pub is_deactivated: bool,
+    /// Whether the market is in a pre-open session (orders rest, nothing
+    /// executes). Listed as required, but pre-open sessions are not live
+    /// yet: `None` on frames that predate the field.
+    #[serde(default)]
+    pub is_pre_open: Option<bool>,
+    /// The session's bounds while `is_pre_open` is true.
+    #[serde(default)]
+    pub pre_open: Option<MarginWsPreOpen>,
+}
+
+/// Pre-open session bounds in Unix milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct MarginWsPreOpen {
+    pub start_ts_ms: i64,
+    pub end_ts_ms: i64,
+}
+
+/// `indicative_opening_price` on the `auction` channel. There is no
+/// snapshot on subscribe.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct IndicativeOpeningPriceMsg {
+    pub market_ticker: String,
+    /// Omitted when the resting orders do not cross.
+    #[serde(default)]
+    pub indicative_opening_price: Option<String>,
+    /// `"0.00"` when there is no indicative opening price.
+    pub count: String,
+    pub ts_ms: i64,
+}
+
+/// `auction` on the `auction` channel: one message per opening auction that
+/// trades. Auction trades are not sent on `trade`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AuctionMsg {
+    pub market_ticker: String,
+    /// Price every order filled by the auction traded at.
+    pub price: String,
+    /// Total quantity traded.
+    pub count: String,
+    pub ts_ms: i64,
+}
+
+/// `exchange_status`: trading messages carry `trading_active`, exchange
+/// status messages carry `exchange_active`. There is no snapshot; read
+/// `GET /margin/exchange/status` after subscribing and after every reconnect.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ExchangeStatusMsg {
+    #[serde(default)]
+    pub exchange_active: Option<bool>,
+    #[serde(default)]
+    pub trading_active: Option<bool>,
+    pub ts_ms: i64,
 }
 
 #[cfg(test)]

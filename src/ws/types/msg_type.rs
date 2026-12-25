@@ -39,6 +39,11 @@ pub enum WsMsgType {
     CfbenchmarksValue5hzIndexlist,
     PythValue,
     PythValueUnderlyingList,
+    EventFinalized,
+    MilestoneUpdated,
+    CoverMarketLifecycle,
+    EbattleScores,
+    EbattleScoresMatchlist,
     Unknown(String),
 }
 
@@ -80,6 +85,11 @@ impl WsMsgType {
             WsMsgType::CfbenchmarksValue5hzIndexlist => "cfbenchmarks_value_5hz_indexlist",
             WsMsgType::PythValue => "pyth_value",
             WsMsgType::PythValueUnderlyingList => "pyth_value_underlying_list",
+            WsMsgType::EventFinalized => "event_finalized",
+            WsMsgType::MilestoneUpdated => "milestone_updated",
+            WsMsgType::CoverMarketLifecycle => "cover_market_lifecycle",
+            WsMsgType::EbattleScores => "ebattle_scores",
+            WsMsgType::EbattleScoresMatchlist => "ebattle_scores_matchlist",
             WsMsgType::Unknown(value) => value.as_str(),
         }
     }
@@ -121,6 +131,11 @@ impl WsMsgType {
             "cfbenchmarks_value_5hz_indexlist" => WsMsgType::CfbenchmarksValue5hzIndexlist,
             "pyth_value" => WsMsgType::PythValue,
             "pyth_value_underlying_list" => WsMsgType::PythValueUnderlyingList,
+            "event_finalized" => WsMsgType::EventFinalized,
+            "milestone_updated" => WsMsgType::MilestoneUpdated,
+            "cover_market_lifecycle" => WsMsgType::CoverMarketLifecycle,
+            "ebattle_scores" => WsMsgType::EbattleScores,
+            "ebattle_scores_matchlist" => WsMsgType::EbattleScoresMatchlist,
             _ => return None,
         })
     }
@@ -162,6 +177,11 @@ impl WsMsgType {
             "cfbenchmarks_value_5hz_indexlist" => WsMsgType::CfbenchmarksValue5hzIndexlist,
             "pyth_value" => WsMsgType::PythValue,
             "pyth_value_underlying_list" => WsMsgType::PythValueUnderlyingList,
+            "event_finalized" => WsMsgType::EventFinalized,
+            "milestone_updated" => WsMsgType::MilestoneUpdated,
+            "cover_market_lifecycle" => WsMsgType::CoverMarketLifecycle,
+            "ebattle_scores" => WsMsgType::EbattleScores,
+            "ebattle_scores_matchlist" => WsMsgType::EbattleScoresMatchlist,
             _ => WsMsgType::Unknown(value),
         }
     }

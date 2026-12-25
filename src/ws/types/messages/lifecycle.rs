@@ -371,6 +371,67 @@ impl<'a> WsEventFeeUpdateRef<'a> {
     }
 }
 
+/// Event finalized message (type: "event_finalized") on `market_lifecycle_v2`.
+///
+/// Sent once every market in an event has settled, after the last market's
+/// `settled` message. Multivariate (`KXMVE`) and cover (`KXRFQ`) events are
+/// not included.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalized {
+    pub event_ticker: String,
+    /// Unix seconds; equal to the last market's `settled_ts`.
+    pub finalized_ts: i64,
+}
+
+/// Borrowed form of [`WsEventFinalized`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalizedRef<'a> {
+    #[serde(borrow)]
+    pub event_ticker: Cow<'a, str>,
+    pub finalized_ts: i64,
+}
+
+impl<'a> WsEventFinalizedRef<'a> {
+    pub fn into_owned(self) -> WsEventFinalized {
+        WsEventFinalized {
+            event_ticker: self.event_ticker.into_owned(),
+            finalized_ts: self.finalized_ts,
+        }
+    }
+}
+
+/// Milestone updated message (type: "milestone_updated") on
+/// `market_lifecycle_v2`, sent when a public field of an existing milestone
+/// changes. Timestamp-only updates are skipped.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdated {
+    /// ID used by Get Milestone.
+    pub milestone_id: String,
+    /// The milestone's `last_updated_ts` at this update, in Unix microseconds.
+    pub last_updated_ts_us: i64,
+    /// The complete public milestone at this revision.
+    pub milestone: crate::rest::Milestone,
+}
+
+/// Borrowed form of [`WsMilestoneUpdated`]. The nested milestone is owned.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdatedRef<'a> {
+    #[serde(borrow)]
+    pub milestone_id: Cow<'a, str>,
+    pub last_updated_ts_us: i64,
+    pub milestone: crate::rest::Milestone,
+}
+
+impl<'a> WsMilestoneUpdatedRef<'a> {
+    pub fn into_owned(self) -> WsMilestoneUpdated {
+        WsMilestoneUpdated {
+            milestone_id: self.milestone_id.into_owned(),
+            last_updated_ts_us: self.last_updated_ts_us,
+            milestone: self.milestone,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

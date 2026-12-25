@@ -27,6 +27,7 @@ pub struct KalshiRestClientBuilder {
     proxy: Option<Proxy>,
     proxy_error: Option<String>,
     http_client: Option<Client>,
+    read_host_routing: bool,
 }
 
 impl KalshiRestClientBuilder {
@@ -43,7 +44,21 @@ impl KalshiRestClientBuilder {
             proxy: None,
             proxy_error: None,
             http_client: None,
+            read_host_routing: true,
         }
+    }
+
+    /// Route `GET` requests to Kalshi's dedicated read host (default `true`).
+    ///
+    /// Kalshi asks that all REST reads, including authenticated account
+    /// reads, go to `external-api-read.*` and will deprecate `GET` on the
+    /// trading hosts. Pass `false` to keep every request on `rest_origin`,
+    /// e.g. when only the trading host is reachable (a PrivateLink endpoint
+    /// for the trading host does not cover the read host). Custom
+    /// `rest_origin` values are never rerouted.
+    pub fn with_read_host_routing(mut self, enabled: bool) -> Self {
+        self.read_host_routing = enabled;
+        self
     }
 
     pub fn with_auth(mut self, auth: KalshiAuth) -> Self {
@@ -135,6 +150,11 @@ impl KalshiRestClientBuilder {
 
         Ok(KalshiRestClient {
             http,
+            rest_read_origin: if self.read_host_routing {
+                self.env.rest_read_origin()
+            } else {
+                self.env.rest_origin.clone()
+            },
             rest_origin: self.env.rest_origin,
             auth: self.auth,
             rate_limiter: Arc::new(RateLimiter::new(self.rate_limit_config)),
@@ -179,6 +199,7 @@ impl KalshiRestClientBuilder {
 pub struct KalshiRestClient {
     http: Client,
     rest_origin: Url,
+    rest_read_origin: Url,
     auth: Option<KalshiAuth>,
     rate_limiter: Arc<RateLimiter>,
     retry_config: RetryConfig,
@@ -230,8 +251,14 @@ impl KalshiRestClient {
         format!("{REST_PREFIX}{endpoint_path}")
     }
 
-    pub(crate) fn build_url(&self, full_path: &str) -> Result<Url, KalshiError> {
-        Ok(self.rest_origin.join(full_path)?)
+    /// `GET` goes to the read origin; every write stays on the trading origin.
+    pub(crate) fn build_url(&self, method: &Method, full_path: &str) -> Result<Url, KalshiError> {
+        let origin = if *method == Method::GET {
+            &self.rest_read_origin
+        } else {
+            &self.rest_origin
+        };
+        Ok(origin.join(full_path)?)
     }
 
     pub(crate) fn insert_auth_headers(
@@ -272,7 +299,7 @@ impl KalshiRestClient {
         B: Serialize + ?Sized,
         T: DeserializeOwned,
     {
-        let url = self.build_url(full_path)?;
+        let url = self.build_url(&method, full_path)?;
         let auth = if require_auth {
             Some(
                 self.auth
@@ -573,6 +600,37 @@ mod tests {
             hits,
             task,
         )
+    }
+
+    #[test]
+    fn reads_use_read_host_and_writes_stay_on_trading_host() {
+        let path = KalshiRestClient::full_path("/portfolio/orders");
+        let client = KalshiRestClient::new(KalshiEnvironment::production());
+        assert_eq!(
+            client.build_url(&Method::GET, &path).unwrap().as_str(),
+            "https://external-api-read.kalshi.com/trade-api/v2/portfolio/orders"
+        );
+        for method in [Method::POST, Method::PUT, Method::DELETE] {
+            assert_eq!(
+                client.build_url(&method, &path).unwrap().as_str(),
+                "https://external-api.kalshi.com/trade-api/v2/portfolio/orders"
+            );
+        }
+
+        let pinned = KalshiRestClient::builder(KalshiEnvironment::demo())
+            .with_read_host_routing(false)
+            .build()
+            .unwrap();
+        assert_eq!(
+            pinned.build_url(&Method::GET, &path).unwrap().as_str(),
+            "https://external-api.demo.kalshi.co/trade-api/v2/portfolio/orders"
+        );
+
+        let custom = KalshiRestClient::new(test_env(Url::parse("http://127.0.0.1:9/").unwrap()));
+        assert_eq!(
+            custom.build_url(&Method::GET, &path).unwrap().as_str(),
+            "http://127.0.0.1:9/trade-api/v2/portfolio/orders"
+        );
     }
 
     fn test_env(rest_origin: Url) -> KalshiEnvironment {

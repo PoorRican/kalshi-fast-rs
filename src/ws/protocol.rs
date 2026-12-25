@@ -264,6 +264,7 @@ impl WsProtocol for EventContractProtocol {
             crate::ws::types::WsUpdateAction::GetSnapshot
                 | crate::ws::types::WsUpdateAction::Indexlist
                 | crate::ws::types::WsUpdateAction::UnderlyingList
+                | crate::ws::types::WsUpdateAction::Matchlist
         )
     }
 

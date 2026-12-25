@@ -12,12 +12,18 @@ AsyncAPI `info.version`; the snapshot date matters.
   [perps OpenAPI](https://docs.kalshi.com/perps_openapi.yaml), and
   [perps AsyncAPI](https://docs.kalshi.com/perps_asyncapi.yaml).
 - The separate Clearing Member `/klear-api/v1` and FIX APIs are not implemented.
-  Hidden `x-excluded` REST operations are not a supported public contract.
+  Hidden `x-excluded` REST operations (RFQ batches, event-contract exit
+  triggers, flight disruption markets) are not a supported public contract.
+  The opt-in SBE binary WebSocket subprotocols are not implemented; the
+  client speaks JSON, which Kalshi keeps as the default.
   Deprecated unnested quote-detail aliases are deliberately replaced by the
   canonical RFQ-scoped operations; retired order mutations, announcements and
   multivariate lookups are removed rather than shimmed.
-- The November 2 snapshot includes November 5 and TBD changelog entries.
-  Published parsing/subscription support is not evidence of their live rollout.
+- The December 25 snapshot includes December 31, January 7 and TBD changelog
+  entries. Published parsing/subscription support is not evidence of their
+  live rollout. Perps pre-open sessions, the `auction` channel,
+  `is_auction_trade` and concert cancellation markets are stated as not live;
+  their spec-required fields are `Option` so current payloads still decode.
   [Settlement floors](https://docs.kalshi.com/getting_started/settlement_bounds.md)
   are explicitly not live yet; their metadata does not authorize floor trading.
 
@@ -56,13 +62,42 @@ AsyncAPI `info.version`; the snapshot date matters.
   identity stays a string. `GET /account/endpoint_costs` is public as specified;
   its costs are tokens, not requests per second.
 
-- Deprecated-but-present fields (`no_sub_title`, Perps `exchange_index`, and
-  legacy WebSocket direction and timestamp fields) are `Option` plus
-  `#[deprecated]`, even where the spec lists them as required, so their eventual
-  removal is not a second break. Perps ignores `exchange_index`; order groups can
-  hold orders on any Perps market.
-- Fill/order-only `warp-ws` hosts are documented in prose, not the AsyncAPI;
-  `KalshiEnvironment::warp_ws_url()` is a convenience, not a spec-derived value.
+- Deprecated-but-present fields are `Option` plus `#[deprecated]`, even where
+  the spec lists them as required, so their eventual removal is not a second
+  break: `no_sub_title`, market `title`/`subtitle`, Perps `exchange_index`,
+  legacy REST and WebSocket direction fields, legacy WebSocket timestamps,
+  the whole-cent `portfolio_value`, `total_resting_order_value` and
+  settlement `revenue`/`value`, multivariate collection legacy flags, event
+  `category`, and the top-level `markets` of Get Event. Perps ignores
+  `exchange_index`; order groups can hold orders on any Perps market.
+- The whole-cent fields round down, so a scalar payout below one cent reads
+  0; use the `_dollars` strings. The schema does not list the new `_dollars`
+  fields as required although Kalshi states they are on every response, so
+  they are `Option` too. An omitted settlement `value_dollars` means no
+  recorded value, not `"0.0000"`.
+- `allowed_leg_misses` is omitted for non-combos and for combos whose rule is
+  unknown. Absence never means a standard (`0`) combo.
+- Amendments must send both `price` and `count`; the December 10 entry that
+  made `price` optional was superseded and the YAML requires both.
+- Response enums that Kalshi extends (`PaymentType`, `MarginSubaccountType`,
+  weather variables, concert covers) carry an `Unknown` catch-all. Request
+  enums and `MarginMarketStatus` do not.
+- An `orderbook_snapshot` for a market with no recorded change can carry an
+  empty `market_id` and `clock` 0; identify the market by `market_ticker`.
+- Markets created on request (`KXRFQ...`) are left out of unscoped market and
+  trade listings and of `market_lifecycle_v2`; use `cover_market_lifecycle`.
+- `ebattle_scores` subscriptions start empty and are filled with
+  `subscribe_matches`. Match filters are not replayed after a reconnect;
+  resend them. `msg.data` stays an undecoded JSON string.
+- REST `GET` requests go to the `external-api-read` host for Kalshi trading
+  and shared origins; writes stay on the trading host. The read hosts, the
+  per-user `user-ws` hosts and the deprecated `warp-ws` hosts are documented
+  in [prose](https://docs.kalshi.com/getting_started/api_environments.md),
+  not in the specs' `servers` lists, so the URL helpers are conveniences
+  rather than spec-derived values. A PrivateLink endpoint for the trading
+  host does not cover the read host; use `with_read_host_routing(false)`.
+- Error codes stay strings. `429` responses carry `X-RateLimit-*` headers
+  but no `Retry-After`, so retries fall back to the configured backoff.
 
 ## Subscription semantics
 
@@ -87,13 +122,10 @@ and authenticated subscriptions exercise the exchange independently; offline
 tests and schema alignment do not prove production deployment or write-path
 qualification. Never use `--all-features` as an offline test command.
 
-The November 2 refresh directly exercised public demo REST market, event,
-series, multi-orderbook, trade, event-fee-change and historical-cutoff reads.
-It also replayed 45 published event-contract and 3 published margin server
-examples, plus 12 captured control/orderbook frames. Published-example replay
-is not live-feed qualification.
-
-Authenticated demo REST and WebSocket probes could not run because this
-checkout lacked `.env.test` and `test_key.pem`, with no authentication
-variables set. No order, quote, funding or administrative mutation was
-exercised; authenticated and perps runtime qualification remains separate.
+The December 25 refresh was validated offline only: schema field sets were
+compared against the four YAML documents, and `tests/refresh_2026_12.rs`
+replays the published AsyncAPI examples for the new message types. One
+unauthenticated production read confirmed the read host answers; the demo
+read host was unreachable from the refresh environment. No live test suite,
+authenticated call, order, quote, funding or administrative mutation was
+run, so the new endpoints and read-host routing are not live-qualified.
