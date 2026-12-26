@@ -5,9 +5,9 @@ use crate::error::KalshiError;
 use crate::ws::KalshiWsClient;
 use crate::ws::protocol::{Channel, WsProtocol};
 use crate::ws::types::{
-    WsListSubscriptionsCmd, WsMessageV2, WsSubscribeCmd, WsSubscriptionParamsV2, WsUnsubscribeCmd,
-    WsUnsubscribeParamsV2, WsUpdateSubscriptionCmd, WsUpdateSubscriptionParamsV2,
-    validate_subscription, validate_update,
+    WsEbattleUpdateSubscriptionParams, WsListSubscriptionsCmd, WsMessageV2, WsSubscribeCmd,
+    WsSubscriptionParamsV2, WsUnsubscribeCmd, WsUnsubscribeParamsV2, WsUpdateSubscriptionCmd,
+    WsUpdateSubscriptionParamsV2, validate_ebattle_update, validate_subscription, validate_update,
 };
 
 use bytes::Bytes;
@@ -327,6 +327,31 @@ impl WsLowLevelClient<super::protocol::EventContractProtocol> {
         params: WsUpdateSubscriptionParamsV2,
     ) -> Result<u64, KalshiError> {
         validate_update(&params)?;
+
+        let id = self.next_id;
+        self.next_id += 1;
+
+        let cmd = WsUpdateSubscriptionCmd {
+            id,
+            cmd: "update_subscription",
+            params,
+        };
+
+        let text = serde_json::to_string(&cmd)?;
+        self.write
+            .send(Message::Text(text))
+            .await
+            .map_err(|e| KalshiError::Ws(e.to_string()))?;
+
+        Ok(id)
+    }
+
+    /// Change or list the match filter of an `ebattle_scores` subscription.
+    pub async fn update_ebattle_subscription_v2(
+        &mut self,
+        params: WsEbattleUpdateSubscriptionParams,
+    ) -> Result<u64, KalshiError> {
+        validate_ebattle_update(&params)?;
 
         let id = self.next_id;
         self.next_id += 1;

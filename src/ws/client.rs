@@ -10,9 +10,9 @@ use crate::ws::reader::reader_loop;
 use crate::ws::reconnect::WsReconnectConfig;
 use crate::ws::subscription::SubscriptionTracker;
 use crate::ws::types::{
-    WsListSubscriptionsCmd, WsMessageV2, WsSubscribeCmd, WsSubscriptionParamsV2, WsUnsubscribeCmd,
-    WsUnsubscribeParamsV2, WsUpdateSubscriptionCmd, WsUpdateSubscriptionParamsV2,
-    validate_subscription, validate_update,
+    WsEbattleUpdateSubscriptionParams, WsListSubscriptionsCmd, WsMessageV2, WsSubscribeCmd,
+    WsSubscriptionParamsV2, WsUnsubscribeCmd, WsUnsubscribeParamsV2, WsUpdateSubscriptionCmd,
+    WsUpdateSubscriptionParamsV2, validate_ebattle_update, validate_subscription, validate_update,
 };
 
 use std::marker::PhantomData;
@@ -454,6 +454,27 @@ impl GenericWsClient<EventContractProtocol> {
         Ok(id)
     }
 
+    /// Change or list the match filter of an `ebattle_scores` subscription.
+    ///
+    /// The match filter cannot be seeded by `subscribe`, so it is not part of
+    /// reconnect replay: after [`WsEvent::Reconnected`], send
+    /// `subscribe_matches` again for the new `sid`.
+    pub async fn update_ebattle_subscription_v2(
+        &mut self,
+        params: WsEbattleUpdateSubscriptionParams,
+    ) -> Result<u64, KalshiError> {
+        validate_ebattle_update(&params)?;
+        let id = self.tracker.lock().await.next_cmd_id();
+        let cmd = WsUpdateSubscriptionCmd {
+            id,
+            cmd: "update_subscription",
+            params,
+        };
+        let text = serde_json::to_string(&cmd)?;
+        self.send_command(Message::Text(text)).await?;
+        Ok(id)
+    }
+
     // -----------------------------------------------
     // Reader + event loop
     // -----------------------------------------------
@@ -661,6 +682,106 @@ mod tests {
         );
 
         server.await.expect("server");
+    }
+
+    #[tokio::test]
+    async fn ebattle_match_filter_is_sent_as_published_and_not_replayed() {
+        use crate::ws::types::{WsEbattleUpdateAction, WsEbattleUpdateSubscriptionParams};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            let mut ws = accept_async(stream).await.expect("accept ws");
+            let mut frames = Vec::new();
+            for reply in [
+                json!({"type": "subscribed", "id": 1, "msg": {"channel": "ebattle_scores", "sid": 7}}),
+                json!({"type": "ok", "id": 2, "sid": 7, "seq": 1, "msg": {"match_ids": ["all"]}}),
+            ] {
+                let Message::Text(request) = ws.next().await.expect("frame").expect("valid frame")
+                else {
+                    panic!("expected text frame");
+                };
+                frames.push(serde_json::from_str::<serde_json::Value>(&request).expect("JSON"));
+                ws.send(Message::Text(reply.to_string()))
+                    .await
+                    .expect("send");
+            }
+            frames
+        });
+
+        let mut client = KalshiWsClient::connect_authenticated(
+            test_env(addr),
+            load_test_auth(),
+            WsReconnectConfig::default(),
+        )
+        .await
+        .expect("connect");
+        client
+            .subscribe_v2(WsSubscriptionParamsV2 {
+                channels: vec![WsChannelV2::EbattleScores],
+                ..Default::default()
+            })
+            .await
+            .expect("subscribe");
+        assert!(matches!(
+            client.next_event_v2().await.expect("subscribed"),
+            WsEvent::Message(WsMessageV2::Subscribed {
+                id: Some(1),
+                sid: Some(7),
+                channel: Some(WsChannelV2::EbattleScores),
+                ..
+            })
+        ));
+
+        assert!(
+            client
+                .update_ebattle_subscription_v2(WsEbattleUpdateSubscriptionParams {
+                    sid: 7,
+                    action: WsEbattleUpdateAction::SubscribeMatches,
+                    match_ids: None,
+                })
+                .await
+                .is_err(),
+            "subscribe_matches without match_ids must be rejected locally"
+        );
+        let id = client
+            .update_ebattle_subscription_v2(WsEbattleUpdateSubscriptionParams {
+                sid: 7,
+                action: WsEbattleUpdateAction::SubscribeMatches,
+                match_ids: Some(vec!["all".to_string()]),
+            })
+            .await
+            .expect("update");
+        assert_eq!(id, 2);
+        let WsEvent::Message(WsMessageV2::Ok {
+            id: Some(2),
+            sid: Some(7),
+            msg: Some(ack),
+            ..
+        }) = client.next_event_v2().await.expect("ok")
+        else {
+            panic!("expected match filter acknowledgement");
+        };
+        assert_eq!(ack.match_ids, Some(vec!["all".to_string()]));
+
+        let frames = server.await.expect("server");
+        assert_eq!(
+            frames[0],
+            json!({"id": 1, "cmd": "subscribe", "params": {"channels": ["ebattle_scores"]}})
+        );
+        assert_eq!(
+            frames[1],
+            json!({"id": 2, "cmd": "update_subscription", "params": {"sid": 7, "action": "subscribe_matches", "match_ids": ["all"]}})
+        );
+
+        // `subscribe` cannot seed the filter, so replay carries the channel only.
+        let replay = client.tracker.lock().await.prepare_resubscribe();
+        assert_eq!(
+            serde_json::to_value(&replay).unwrap(),
+            json!([{"channels": ["ebattle_scores"]}])
+        );
     }
 
     #[tokio::test]

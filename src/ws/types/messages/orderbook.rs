@@ -38,8 +38,12 @@ where
 #[derive(Debug, Clone, Deserialize)]
 pub struct WsOrderbookSnapshot {
     pub market_ticker: String,
+    /// Market UUID. An empty string for a market with no recorded change (for
+    /// example a new market without an order yet); identify such markets by
+    /// `market_ticker`. The first `orderbook_delta` carries the real UUID.
     pub market_id: String,
-    /// Exchange clock. Captured older frames can omit this field.
+    /// Exchange clock; `0` for a market with no recorded change. Captured
+    /// older frames can omit this field.
     pub clock: Option<i64>,
     /// Price levels: (price_dollars, quantity_fp) - fully fixed-point
     #[serde(default)]

@@ -27,6 +27,7 @@ pub struct KalshiRestClientBuilder {
     proxy: Option<Proxy>,
     proxy_error: Option<String>,
     http_client: Option<Client>,
+    rest_read_origin: Option<Url>,
 }
 
 impl KalshiRestClientBuilder {
@@ -43,7 +44,17 @@ impl KalshiRestClientBuilder {
             proxy: None,
             proxy_error: None,
             http_client: None,
+            rest_read_origin: None,
         }
+    }
+
+    /// Override where `GET` requests are sent. By default they go to
+    /// [`KalshiEnvironment::rest_read_origin`], Kalshi's dedicated read host
+    /// for the environment. Pass the trading origin to keep every request on
+    /// one host, e.g. when only that host is reachable.
+    pub fn with_rest_read_origin(mut self, origin: Url) -> Self {
+        self.rest_read_origin = Some(origin);
+        self
     }
 
     pub fn with_auth(mut self, auth: KalshiAuth) -> Self {
@@ -133,8 +144,12 @@ impl KalshiRestClientBuilder {
             builder.build()?
         };
 
+        let rest_read_origin = self
+            .rest_read_origin
+            .unwrap_or_else(|| self.env.rest_read_origin());
         Ok(KalshiRestClient {
             http,
+            rest_read_origin,
             rest_origin: self.env.rest_origin,
             auth: self.auth,
             rate_limiter: Arc::new(RateLimiter::new(self.rate_limit_config)),
@@ -179,6 +194,7 @@ impl KalshiRestClientBuilder {
 pub struct KalshiRestClient {
     http: Client,
     rest_origin: Url,
+    rest_read_origin: Url,
     auth: Option<KalshiAuth>,
     rate_limiter: Arc<RateLimiter>,
     retry_config: RetryConfig,
@@ -230,8 +246,14 @@ impl KalshiRestClient {
         format!("{REST_PREFIX}{endpoint_path}")
     }
 
-    pub(crate) fn build_url(&self, full_path: &str) -> Result<Url, KalshiError> {
-        Ok(self.rest_origin.join(full_path)?)
+    /// `GET` goes to the read origin, every other method to the trading origin.
+    pub(crate) fn build_url(&self, method: &Method, full_path: &str) -> Result<Url, KalshiError> {
+        let origin = if *method == Method::GET {
+            &self.rest_read_origin
+        } else {
+            &self.rest_origin
+        };
+        Ok(origin.join(full_path)?)
     }
 
     pub(crate) fn insert_auth_headers(
@@ -272,7 +294,7 @@ impl KalshiRestClient {
         B: Serialize + ?Sized,
         T: DeserializeOwned,
     {
-        let url = self.build_url(full_path)?;
+        let url = self.build_url(&method, full_path)?;
         let auth = if require_auth {
             Some(
                 self.auth
@@ -770,6 +792,78 @@ mod tests {
         assert!(matches!(result, Err(KalshiError::Http { .. })));
         assert_eq!(hits.load(Ordering::Relaxed), 1);
         server.await.expect("server").expect("server ok");
+    }
+
+    #[tokio::test]
+    async fn get_uses_read_origin_and_writes_use_trading_origin() {
+        let (trading_origin, trading_hits, trading_server) =
+            spawn_http_sequence_server(vec![TestHttpResponse::new(
+                StatusCode::OK,
+                r#"{"host":"trading"}"#,
+            )])
+            .await;
+        let (read_origin, read_hits, read_server) =
+            spawn_http_sequence_server(vec![TestHttpResponse::new(
+                StatusCode::OK,
+                r#"{"host":"read"}"#,
+            )])
+            .await;
+
+        let client = KalshiRestClient::builder(test_env(trading_origin))
+            .with_rest_read_origin(read_origin)
+            .build()
+            .expect("build client");
+        let path = KalshiRestClient::full_path("/test");
+
+        let read = client
+            .send::<(), (), serde_json::Value>(Method::GET, &path, None, None, false)
+            .await
+            .expect("GET succeeds");
+        assert_eq!(read["host"], "read");
+        assert_eq!(read_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(trading_hits.load(Ordering::Relaxed), 0);
+
+        let write = client
+            .send::<(), _, serde_json::Value>(
+                Method::POST,
+                &path,
+                None,
+                Some(&json!({"x": 1})),
+                false,
+            )
+            .await
+            .expect("POST succeeds");
+        assert_eq!(write["host"], "trading");
+        assert_eq!(trading_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(read_hits.load(Ordering::Relaxed), 1);
+
+        trading_server.await.expect("server").expect("server ok");
+        read_server.await.expect("server").expect("server ok");
+    }
+
+    #[test]
+    fn custom_origin_keeps_reads_on_the_configured_host() {
+        let origin = Url::parse("http://127.0.0.1:9/").expect("url");
+        let client = KalshiRestClient::builder(test_env(origin.clone()))
+            .build()
+            .expect("build client");
+        let url = client
+            .build_url(&Method::GET, "/trade-api/v2/markets")
+            .expect("url");
+        assert_eq!(url.origin(), origin.origin());
+    }
+
+    #[test]
+    fn http_error_surfaces_msg_only_body() {
+        let err = build_http_error(StatusCode::BAD_REQUEST, br#"{"msg":"bad limit"}"#, None);
+        match err {
+            KalshiError::Http { api_error, .. } => {
+                let api_error = api_error.expect("expected api error");
+                assert_eq!(api_error.message.as_deref(), Some("bad limit"));
+                assert_eq!(api_error.code, None);
+            }
+            other => panic!("unexpected error: {:?}", other),
+        }
     }
 
     #[tokio::test]

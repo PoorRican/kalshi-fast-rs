@@ -416,6 +416,34 @@ pub struct BatchCancelOrdersV2Response {
     pub orders: Vec<BatchCancelOrderV2OrderResponse>,
 }
 
+/// How much one market's fills count toward order group limits for a subaccount.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    pub subaccount_number: u32,
+    /// Contracts added to the group's rolling 15-second total per contract
+    /// matched; `0` exempts the market.
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    #[serde(
+        default,
+        deserialize_with = "crate::types::deserialize_null_as_empty_vec"
+    )]
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+/// `multiplier` ranges 0..=10000; `1` restores the default and `0` exempts the market.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    pub multiplier: u32,
+}
+
 #[derive(Serialize)]
 struct SubaccountOnlyQuery {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -480,6 +508,36 @@ impl KalshiRestClient {
         let path = Self::full_path("/portfolio/order_groups");
         let params = SubaccountOnlyQuery { subaccount };
         self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Lists multipliers the user has set; markets at the default of 1 are not
+    /// listed. Omitting `subaccount` selects all subaccounts.
+    ///
+    /// **Requires auth.**
+    pub async fn get_order_group_multipliers(
+        &self,
+        subaccount: Option<u32>,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Sets one market's multiplier for a subaccount (default subaccount 0).
+    /// Applies to later fills only and is cleared when the market settles.
+    /// Prediction markets only.
+    ///
+    /// **Requires auth.**
+    pub async fn update_order_group_multiplier(
+        &self,
+        subaccount: Option<u32>,
+        body: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::PUT, &path, Some(&params), Some(&body), true)
             .await
     }
 

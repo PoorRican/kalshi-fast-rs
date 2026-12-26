@@ -3,11 +3,33 @@
 ## Spec Notes
 - Spec notes: `docs/spec-parity.md`
 
-The unreleased `0.11.0` refresh is source-breaking (deprecated `no_sub_title` and
-Perps `exchange_index` are now optional and `#[deprecated]`) on top of the `0.10.0` cutover. The
+The unreleased `0.12.0` refresh is source-breaking on top of `0.11.0`: newly
+deprecated integer-cent fields (`portfolio_value`, settlement `revenue`/`value`,
+`total_resting_order_value`) and legacy multivariate collection flags are now
+optional and `#[deprecated]`; removed market fields are gone; several Perps
+method signatures gained parameters. See the `Breaking` section of the changelog. The
 compatibility tuple in [`CHANGELOG.md`](../CHANGELOG.md) records the exact
 published Predictions and perps specifications, rather than treating the crate
 version or unchanged AsyncAPI version as a freshness signal.
+
+## REST Hosts
+Kalshi serves every `GET` (market data and private reads) from a dedicated read
+host and keeps `POST`/`PUT`/`DELETE` on the trading host. `KalshiRestClient`
+does this automatically: `KalshiEnvironment::rest_read_origin()` maps the
+Kalshi trading and shared hosts to `external-api-read.kalshi.com` /
+`external-api-read.demo.kalshi.co`, while any other origin (proxy, mock server)
+keeps reads where you configured them. Paths, query parameters and signing are
+identical on both hosts.
+
+- Allow outbound HTTPS to **both** hosts; private connectivity for the trading
+  host does not cover the read host.
+- To pin reads elsewhere (for example back onto the trading host during the
+  transition), use `KalshiRestClient::builder(env).with_rest_read_origin(url)`.
+- A read that returns `429` is retried on the read host, never on the trading host.
+
+Lower-latency `fill`/`user_orders` WebSocket hosts are available through
+`KalshiEnvironment::user_ws_url()` and `margin_user_ws_url()`; the earlier
+`warp_ws_url()` helpers are deprecated.
 
 ## WebSocket Auth
 Kalshi WebSocket connections require authentication, even when subscribing to public channels. Use `KalshiWsClient::connect_authenticated` and provide `KALSHI_KEY_ID` and `KALSHI_PRIVATE_KEY_PATH`.

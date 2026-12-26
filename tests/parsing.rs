@@ -447,6 +447,7 @@ fn get_balance_response_deserializes() {
     let json = r#"{
         "balance": 100000,
         "portfolio_value": 50000,
+        "portfolio_value_dollars": "500.0081",
         "balance_dollars": "1000.0000",
         "updated_ts": 1700000000
     }"#;
@@ -454,8 +455,22 @@ fn get_balance_response_deserializes() {
     let resp: kalshi_fast::GetBalanceResponse = serde_json::from_str(json).unwrap();
     assert_eq!(resp.balance, 100000);
     assert_eq!(resp.balance_dollars, "1000.0000");
-    assert_eq!(resp.portfolio_value, 50000);
+    assert_eq!(resp.portfolio_value_dollars.as_deref(), Some("500.0081"));
+    #[allow(deprecated)]
+    {
+        assert_eq!(resp.portfolio_value, Some(50000));
+    }
     assert_eq!(resp.updated_ts, 1700000000);
+
+    // Deprecated integer field and pre-rollout dollar field may both be absent.
+    let minimal: kalshi_fast::GetBalanceResponse =
+        serde_json::from_str(r#"{"balance":1,"balance_dollars":"0.0100","updated_ts":1700000000}"#)
+            .unwrap();
+    assert_eq!(minimal.portfolio_value_dollars, None);
+    #[allow(deprecated)]
+    {
+        assert_eq!(minimal.portfolio_value, None);
+    }
 }
 
 #[test]
@@ -544,6 +559,7 @@ fn get_events_response_deserializes_with_milestones() {
 }
 
 #[test]
+#[allow(deprecated)]
 fn get_event_response_deserializes_rich_schema_fields() {
     let mut event = event_fixture();
     event["category"] = "Politics".into();
@@ -764,7 +780,8 @@ fn get_positions_response_deserializes() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": true
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -780,6 +797,7 @@ fn get_positions_response_deserializes() {
     let resp: kalshi_fast::GetPositionsResponse = serde_json::from_str(json).unwrap();
     assert_eq!(resp.market_positions.len(), 1);
     assert_eq!(resp.market_positions[0].position_fp, "5.00");
+    assert!(resp.market_positions[0].netting_enabled);
     assert_eq!(resp.event_positions.len(), 1);
     assert_eq!(resp.cursor, Some("abc123".into()));
 }
@@ -795,7 +813,8 @@ fn positions_page_from_response() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": true
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -1261,6 +1280,7 @@ fn event_data_deserializes_with_partial_product_metadata() {
 }
 
 #[test]
+#[allow(deprecated)]
 fn get_event_response_deserializes_nested_event_markets() {
     let mut event = event_fixture();
     let mut nested_market = market_fixture("MKT-NESTED-1");
@@ -1361,13 +1381,26 @@ fn multivariate_collections_response_deserializes_typed() {
             "size_max": 2,
             "functional_description": "f(x)",
             "price_level_structure": "linear_cent",
-            "price_ranges": [{"start":"0.0000","end":"1.0000","step":"0.0100"}]
+            "price_ranges": [{"start":"0.0000","end":"1.0000","step":"0.0100"}],
+            "allowed_leg_misses": 1
         }]
     }"#;
 
     let resp: kalshi_fast::GetMultivariateEventCollectionsResponse =
         serde_json::from_str(json).unwrap();
     assert_eq!(resp.multivariate_contracts.len(), 1);
+    assert_eq!(resp.multivariate_contracts[0].allowed_leg_misses, Some(1));
+    #[allow(deprecated)]
+    {
+        let collection = &resp.multivariate_contracts[0];
+        assert_eq!(collection.is_ordered, Some(false));
+        assert_eq!(collection.is_single_market_per_event, Some(true));
+        assert_eq!(collection.is_all_yes, Some(false));
+        assert_eq!(
+            collection.associated_event_tickers.as_deref(),
+            Some(&["EVT-1".to_string()][..])
+        );
+    }
     assert_eq!(
         resp.multivariate_contracts[0].associated_events[0].ticker,
         "EVT-1"
@@ -1416,20 +1449,36 @@ fn settlements_deserialize_current_schema() {
             "no_count_fp": "0.00",
             "no_total_cost_dollars": "0.0000",
             "revenue": 100,
+            "revenue_dollars": "1.0081",
             "settled_time": "2026-04-02T00:00:00Z",
             "fee_cost": "0.0100",
-            "value": 99
+            "value": 99,
+            "value_dollars": "0.9981"
         }]
     }"#;
     let current: kalshi_fast::GetSettlementsResponse = serde_json::from_str(json).unwrap();
     assert_eq!(current.settlements[0].yes_total_cost_dollars, "0.5500");
     assert_eq!(current.settlements[0].no_total_cost_dollars, "0.0000");
-    assert_eq!(current.settlements[0].revenue, 100);
+    assert_eq!(
+        current.settlements[0].revenue_dollars.as_deref(),
+        Some("1.0081")
+    );
+    assert_eq!(
+        current.settlements[0].value_dollars.as_deref(),
+        Some("0.9981")
+    );
+    #[allow(deprecated)]
+    {
+        assert_eq!(current.settlements[0].revenue, Some(100));
+    }
     assert_eq!(
         current.settlements[0].market_result,
         kalshi_fast::SettlementResult::Scalar
     );
-    assert_eq!(current.settlements[0].value, Some(99));
+    #[allow(deprecated)]
+    {
+        assert_eq!(current.settlements[0].value, Some(99));
+    }
 }
 
 #[test]

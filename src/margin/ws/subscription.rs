@@ -189,4 +189,37 @@ mod tests {
             "market_lifecycle_v2"
         );
     }
+
+    #[test]
+    fn auction_and_exchange_status_channels_match_the_published_names() {
+        use crate::ws::protocol::Channel;
+        for (channel, name) in [
+            (MarginChannel::Auction, "auction"),
+            (MarginChannel::ExchangeStatus, "exchange_status"),
+        ] {
+            assert_eq!(channel.as_str(), name);
+            assert!(!channel.is_private());
+            assert_eq!(serde_json::to_value(&channel).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<MarginChannel>(name.into()).unwrap(),
+                channel
+            );
+        }
+        // `auction` takes an optional market filter; `exchange_status` takes none.
+        let auction = MarginSubscribeParams {
+            channels: vec![MarginChannel::Auction],
+            market_tickers: Some(vec!["KXNVDAPERP".into()]),
+            ..Default::default()
+        };
+        assert!(validate_subscription(&auction).is_ok());
+        assert_eq!(
+            serde_json::to_value(&auction).unwrap(),
+            serde_json::json!({"channels":["auction"],"market_tickers":["KXNVDAPERP"]})
+        );
+        let status = MarginSubscribeParams {
+            channels: vec![MarginChannel::ExchangeStatus],
+            ..Default::default()
+        };
+        assert!(validate_subscription(&status).is_ok());
+    }
 }
