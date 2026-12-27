@@ -1,7 +1,8 @@
 use crate::rest::events::GetEventForecastPercentileHistoryParams;
 use crate::rest::rate_limit::{RateLimitConfig, RateLimitTier, RateLimiter, rate_limit_kind};
 use crate::rest::retry::{
-    RetryConfig, build_http_error, retry_after_delay, retryable_reqwest_error, retryable_status,
+    RetryConfig, build_http_error, is_quota_429, retry_after_delay, retryable_reqwest_error,
+    retryable_status,
 };
 use crate::rest::structured_targets::GetStructuredTargetsParams;
 use crate::{KalshiAuth, KalshiEnvironment, KalshiError, REST_PREFIX};
@@ -136,6 +137,7 @@ impl KalshiRestClientBuilder {
         Ok(KalshiRestClient {
             http,
             rest_origin: self.env.rest_origin,
+            rest_read_origin: self.env.rest_read_origin,
             auth: self.auth,
             rate_limiter: Arc::new(RateLimiter::new(self.rate_limit_config)),
             retry_config: self.retry_config,
@@ -179,6 +181,7 @@ impl KalshiRestClientBuilder {
 pub struct KalshiRestClient {
     http: Client,
     rest_origin: Url,
+    rest_read_origin: Url,
     auth: Option<KalshiAuth>,
     rate_limiter: Arc<RateLimiter>,
     retry_config: RetryConfig,
@@ -230,8 +233,15 @@ impl KalshiRestClient {
         format!("{REST_PREFIX}{endpoint_path}")
     }
 
-    pub(crate) fn build_url(&self, full_path: &str) -> Result<Url, KalshiError> {
-        Ok(self.rest_origin.join(full_path)?)
+    /// Reads (`GET`) go to the read origin; every other method goes to the
+    /// trading origin.
+    pub(crate) fn build_url(&self, method: &Method, full_path: &str) -> Result<Url, KalshiError> {
+        let origin = if method == Method::GET {
+            &self.rest_read_origin
+        } else {
+            &self.rest_origin
+        };
+        Ok(origin.join(full_path)?)
     }
 
     pub(crate) fn insert_auth_headers(
@@ -272,7 +282,7 @@ impl KalshiRestClient {
         B: Serialize + ?Sized,
         T: DeserializeOwned,
     {
-        let url = self.build_url(full_path)?;
+        let url = self.build_url(&method, full_path)?;
         let auth = if require_auth {
             Some(
                 self.auth
@@ -346,7 +356,8 @@ impl KalshiRestClient {
 
                     let should_retry = retry_number < self.retry_config.max_retries
                         && self.retry_config.allows_method(&method)
-                        && retryable_status(status);
+                        && retryable_status(status)
+                        && !is_quota_429(status, &bytes);
 
                     if should_retry {
                         retry_number = retry_number.saturating_add(1);
@@ -577,6 +588,7 @@ mod tests {
 
     fn test_env(rest_origin: Url) -> KalshiEnvironment {
         KalshiEnvironment {
+            rest_read_origin: rest_origin.clone(),
             rest_origin,
             ws_url: "ws://127.0.0.1/".to_string(),
             margin_ws_url: "ws://127.0.0.1/".to_string(),
@@ -736,6 +748,61 @@ mod tests {
         assert!(response.exchange_active);
         assert_eq!(hits.load(Ordering::Relaxed), 2);
         server.await.expect("server").expect("server ok");
+    }
+
+    #[tokio::test]
+    async fn reads_go_to_the_read_origin_and_writes_to_the_trading_origin() {
+        let ok = || {
+            TestHttpResponse::new(
+                StatusCode::OK,
+                r#"{"exchange_active":true,"trading_active":true}"#,
+            )
+        };
+        let (read_origin, read_hits, read_server) = spawn_http_sequence_server(vec![ok()]).await;
+        let (trade_origin, trade_hits, trade_server) =
+            spawn_http_sequence_server(vec![ok(), ok(), ok()]).await;
+        let env = KalshiEnvironment {
+            rest_origin: trade_origin,
+            rest_read_origin: read_origin,
+            ws_url: "ws://127.0.0.1/".to_string(),
+            margin_ws_url: "ws://127.0.0.1/".to_string(),
+        };
+        let client = KalshiRestClient::builder(env)
+            .build()
+            .expect("build client");
+
+        client.get_exchange_status().await.expect("read succeeds");
+        assert_eq!(read_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(trade_hits.load(Ordering::Relaxed), 0);
+
+        let path = KalshiRestClient::full_path("/test-write");
+        for method in [Method::POST, Method::PUT, Method::DELETE] {
+            client
+                .send::<(), _, serde_json::Value>(
+                    method,
+                    &path,
+                    Option::<&()>::None,
+                    Some(&json!({"x": 1})),
+                    false,
+                )
+                .await
+                .expect("write succeeds");
+        }
+        assert_eq!(read_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(trade_hits.load(Ordering::Relaxed), 3);
+        read_server.await.expect("server").expect("server ok");
+        trade_server.await.expect("server").expect("server ok");
+    }
+
+    #[test]
+    fn http_error_reads_msg_only_bodies() {
+        let err = build_http_error(StatusCode::BAD_REQUEST, br#"{"msg":"bad limit"}"#, None);
+        match err {
+            KalshiError::Http { api_error, .. } => {
+                assert_eq!(api_error.unwrap().message.as_deref(), Some("bad limit"));
+            }
+            other => panic!("expected http error, got {other:?}"),
+        }
     }
 
     #[tokio::test]

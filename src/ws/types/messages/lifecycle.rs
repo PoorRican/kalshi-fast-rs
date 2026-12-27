@@ -1,3 +1,4 @@
+use crate::rest::Milestone;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -367,6 +368,66 @@ impl<'a> WsEventFeeUpdateRef<'a> {
             event_ticker: self.event_ticker.into_owned(),
             fee_type_override: self.fee_type_override.map(Cow::into_owned),
             fee_multiplier_override: self.fee_multiplier_override,
+        }
+    }
+}
+
+/// Event finalized message (type: "event_finalized") on `market_lifecycle_v2`.
+///
+/// Sent once every market in an event has settled, after the `settled`
+/// message for the last one. Multivariate (`KXMVE`) and cover (`KXRFQ`)
+/// events are not included.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalized {
+    pub event_ticker: String,
+    /// Unix seconds; equal to the `settled_ts` of the event's last market.
+    pub finalized_ts: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalizedRef<'a> {
+    #[serde(borrow)]
+    pub event_ticker: Cow<'a, str>,
+    pub finalized_ts: i64,
+}
+
+impl<'a> WsEventFinalizedRef<'a> {
+    pub fn into_owned(self) -> WsEventFinalized {
+        WsEventFinalized {
+            event_ticker: self.event_ticker.into_owned(),
+            finalized_ts: self.finalized_ts,
+        }
+    }
+}
+
+/// Milestone updated message (type: "milestone_updated") on
+/// `market_lifecycle_v2`, sent when a public field on an existing milestone
+/// changes. Timestamp-only updates are skipped.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdated {
+    /// ID used by Get Milestone.
+    pub milestone_id: String,
+    /// The milestone's `last_updated_ts` at this update, in Unix microseconds.
+    pub last_updated_ts_us: i64,
+    /// The complete public milestone, as returned by Get Milestone.
+    pub milestone: Milestone,
+}
+
+/// Borrowed envelope for [`WsMilestoneUpdated`]; the nested milestone is owned.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdatedRef<'a> {
+    #[serde(borrow)]
+    pub milestone_id: Cow<'a, str>,
+    pub last_updated_ts_us: i64,
+    pub milestone: Milestone,
+}
+
+impl<'a> WsMilestoneUpdatedRef<'a> {
+    pub fn into_owned(self) -> WsMilestoneUpdated {
+        WsMilestoneUpdated {
+            milestone_id: self.milestone_id.into_owned(),
+            last_updated_ts_us: self.last_updated_ts_us,
+            milestone: self.milestone,
         }
     }
 }

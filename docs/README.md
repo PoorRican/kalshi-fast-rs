@@ -3,8 +3,11 @@
 ## Spec Notes
 - Spec notes: `docs/spec-parity.md`
 
-The unreleased `0.11.0` refresh is source-breaking (deprecated `no_sub_title` and
-Perps `exchange_index` are now optional and `#[deprecated]`) on top of the `0.10.0` cutover. The
+The unreleased `0.12.0` refresh is source-breaking on top of `0.11.0`:
+`KalshiEnvironment` gains `rest_read_origin` (every `GET` goes to Kalshi's read
+host), `Market::expiration_time` and `functional_strike` are removed, the
+whole-cent balance and settlement fields are optional and `#[deprecated]`, and
+several enums gain variants. See the `Breaking` list in the changelog. The
 compatibility tuple in [`CHANGELOG.md`](../CHANGELOG.md) records the exact
 published Predictions and perps specifications, rather than treating the crate
 version or unchanged AsyncAPI version as a freshness signal.
@@ -88,6 +91,25 @@ future default flip followed by removal of the flag. Existing NO-leg consumers
 must coordinate their conversion and persisted data regime before opting in.
 Likewise, `update_interval_ms` remains opt-in; accepting its published schema
 does not establish that its future-dated rollout has occurred.
+
+## Migrating from 0.11
+
+- `KalshiEnvironment::demo()` and `production()` now route every `GET` to the
+  read host. Allow outbound HTTPS to `external-api-read.kalshi.com` (or the
+  demo equivalent); private DNS for the trading host does not cover it. Code
+  that builds a `KalshiEnvironment` literal must set `rest_read_origin`; use
+  the same URL as `rest_origin`, or `with_single_rest_origin()`, to keep one
+  host.
+- Read `portfolio_value_dollars`, `revenue_dollars`, `value_dollars` and
+  `total_resting_order_value_dollars` instead of the whole-cent fields, which
+  are now `Option` and `#[deprecated]`. Read `latest_expiration_time` instead
+  of the removed `Market::expiration_time`.
+- Add wildcard arms (or the new variants) to matches on `MarginSubaccountType`,
+  `MarginMarketStatus`, `MarginLastUpdateReason`, `PaymentType`,
+  `SettlementResult`, `IntraExchangeInstanceTransferStatus` and the WebSocket
+  message enums. Treat `managed_isolated` like `isolated`.
+- Margin order requests take `instrument_type: None` for perpetual futures.
+  Move fill/order streams from `warp_ws_url()` to `user_ws_url()`.
 
 ## Migrating from 0.9
 

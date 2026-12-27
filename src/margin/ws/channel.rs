@@ -27,6 +27,14 @@ pub enum MarginChannel {
     /// Market activation and deactivation.
     #[serde(rename = "market_lifecycle_v2")]
     MarketLifecycleV2,
+    /// Indicative opening price and opening-auction results. Optional
+    /// market filter; no snapshot on subscribe. Published, not yet live.
+    #[serde(rename = "auction")]
+    Auction,
+    /// Exchange-wide pause/resume. No snapshot: read
+    /// `GET /margin/exchange/status` after subscribing and after reconnects.
+    #[serde(rename = "exchange_status")]
+    ExchangeStatus,
 }
 
 impl crate::ws::protocol::Channel for MarginChannel {
@@ -47,6 +55,8 @@ impl crate::ws::protocol::Channel for MarginChannel {
             Self::OrderGroupUpdates => "order_group_updates",
             Self::CorporateActions => "corporate_actions",
             Self::MarketLifecycleV2 => "market_lifecycle_v2",
+            Self::Auction => "auction",
+            Self::ExchangeStatus => "exchange_status",
         }
     }
 }

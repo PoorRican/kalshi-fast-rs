@@ -1,3 +1,6 @@
+// Deprecated-but-still-published fields are asserted here on purpose.
+#![allow(deprecated)]
+
 //! Unit tests for REST type serialization/deserialization.
 
 pub(crate) use cargo_husky as _;
@@ -454,7 +457,11 @@ fn get_balance_response_deserializes() {
     let resp: kalshi_fast::GetBalanceResponse = serde_json::from_str(json).unwrap();
     assert_eq!(resp.balance, 100000);
     assert_eq!(resp.balance_dollars, "1000.0000");
-    assert_eq!(resp.portfolio_value, 50000);
+    #[allow(deprecated)]
+    {
+        assert_eq!(resp.portfolio_value, Some(50000));
+    }
+    assert_eq!(resp.portfolio_value_dollars, None);
     assert_eq!(resp.updated_ts, 1700000000);
 }
 
@@ -1404,6 +1411,7 @@ fn fills_deserialize_current_schema() {
 }
 
 #[test]
+#[allow(deprecated)]
 fn settlements_deserialize_current_schema() {
     let json = r#"{
         "settlements": [{
@@ -1424,7 +1432,10 @@ fn settlements_deserialize_current_schema() {
     let current: kalshi_fast::GetSettlementsResponse = serde_json::from_str(json).unwrap();
     assert_eq!(current.settlements[0].yes_total_cost_dollars, "0.5500");
     assert_eq!(current.settlements[0].no_total_cost_dollars, "0.0000");
-    assert_eq!(current.settlements[0].revenue, 100);
+    #[allow(deprecated)]
+    {
+        assert_eq!(current.settlements[0].revenue, Some(100));
+    }
     assert_eq!(
         current.settlements[0].market_result,
         kalshi_fast::SettlementResult::Scalar

@@ -112,3 +112,63 @@ impl<'a> WsPythUnderlyingListRef<'a> {
         }
     }
 }
+
+/// eBattle score update (type: "ebattle_scores").
+///
+/// `data` is a JSON-encoded string holding the full current score state
+/// (`game`, `status`, scores, period maps, clock and `live_data_delayed`);
+/// missing fields mean unavailable data. There is no snapshot or replay.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEbattleScores {
+    pub event_id: String,
+    /// Kalshi milestone ID.
+    pub match_id: String,
+    /// Publication timestamp in milliseconds; not a vendor timestamp.
+    pub received_at: i64,
+    pub data: String,
+}
+
+/// Borrowed version of [`WsEbattleScores`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEbattleScoresRef<'a> {
+    #[serde(borrow)]
+    pub event_id: Cow<'a, str>,
+    #[serde(borrow)]
+    pub match_id: Cow<'a, str>,
+    pub received_at: i64,
+    #[serde(borrow)]
+    pub data: Cow<'a, str>,
+}
+
+impl<'a> WsEbattleScoresRef<'a> {
+    pub fn into_owned(self) -> WsEbattleScores {
+        WsEbattleScores {
+            event_id: self.event_id.into_owned(),
+            match_id: self.match_id.into_owned(),
+            received_at: self.received_at,
+            data: self.data.into_owned(),
+        }
+    }
+}
+
+/// Response to the `matchlist` action (type: "ebattle_scores_matchlist"):
+/// match IDs seen within the past two hours, not a complete fixture catalog.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEbattleMatchList {
+    pub match_ids: Vec<String>,
+}
+
+/// Borrowed version of [`WsEbattleMatchList`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEbattleMatchListRef<'a> {
+    #[serde(borrow, deserialize_with = "super::deserialize_borrowed_strings")]
+    pub match_ids: Vec<Cow<'a, str>>,
+}
+
+impl<'a> WsEbattleMatchListRef<'a> {
+    pub fn into_owned(self) -> WsEbattleMatchList {
+        WsEbattleMatchList {
+            match_ids: self.match_ids.into_iter().map(Cow::into_owned).collect(),
+        }
+    }
+}

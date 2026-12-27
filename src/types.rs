@@ -122,7 +122,9 @@ impl<'de> Deserialize<'de> for AnyJson {
 pub struct ErrorResponse {
     #[serde(default)]
     pub code: Option<String>,
-    #[serde(default)]
+    /// Some `400`s for unparseable path or query parameters carry only a
+    /// top-level `msg`; it is read here too.
+    #[serde(default, alias = "msg")]
     pub message: Option<String>,
     #[serde(default)]
     pub details: Option<String>,

@@ -105,6 +105,11 @@ pub struct RFQ {
     pub updated_ts: Option<String>,
     #[serde(default)]
     pub rfq_batch_id: Option<String>,
+    /// For an RFQ on a combo (`mve_collection_ticker` set), the selected legs
+    /// that may lose while it still pays Yes; `0` is a standard combo. An
+    /// omitted value on a combo means the rule is unknown, not standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }
@@ -161,6 +166,31 @@ pub struct CreateQuoteRequest {
     pub post_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subaccount: Option<u32>,
+    /// The RFQ's `allowed_leg_misses`, as priced. Required when that value is
+    /// above `0`; quotes on standard combos and single markets omit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_leg_misses: Option<u32>,
+}
+
+/// Counts over your latest 10,000 accepted quotes.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct QuoteCounts {
+    pub accepted_count: i64,
+    /// Confirmed quotes, apart from any in `penalized_count`.
+    pub confirmed_count: i64,
+    /// Quotes cancelled in a way that counts toward the quote timeout.
+    pub penalized_count: i64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetQuoteStatsResponse {
+    /// Accepted quotes on single RFQs.
+    pub single: QuoteCounts,
+    /// Accepted quotes on RFQ batches; an accepted batch quote counts once.
+    pub batch: QuoteCounts,
+    /// When the latest quote burst began. Omitted if there has been none.
+    #[serde(default)]
+    pub last_burst_started_ts: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -369,6 +399,37 @@ impl KalshiRestClient {
             &path,
             Option::<&()>::None,
             body.as_ref(),
+            true,
+        )
+        .await
+    }
+
+    /// Reject a pending block trade proposal (204 on success).
+    pub async fn reject_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}/reject"
+        ));
+        self.send(
+            Method::POST,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Accepted, confirmed and penalized quote counts, and the latest burst.
+    pub async fn get_quote_stats(&self) -> Result<GetQuoteStatsResponse, KalshiError> {
+        let path = Self::full_path("/communications/quotes/stats");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
             true,
         )
         .await
@@ -647,8 +708,26 @@ mod tests {
             rest_remainder: true,
             post_only: Some(true),
             subaccount: None,
+            allowed_leg_misses: None,
         };
-        assert_eq!(serde_json::to_value(quote).unwrap()["post_only"], true);
+        let mut value = serde_json::to_value(&quote).unwrap();
+        assert_eq!(value["post_only"], true);
+        // Standard combos and single markets send no leg-miss field at all.
+        assert!(value.get("allowed_leg_misses").is_none());
+        value = serde_json::to_value(CreateQuoteRequest {
+            allowed_leg_misses: Some(1),
+            ..quote
+        })
+        .unwrap();
+        assert_eq!(value["allowed_leg_misses"], 1);
+
+        let stats: GetQuoteStatsResponse = serde_json::from_value(json!({
+            "single": {"accepted_count": 10, "confirmed_count": 8, "penalized_count": 1},
+            "batch": {"accepted_count": 0, "confirmed_count": 0, "penalized_count": 0}
+        }))
+        .unwrap();
+        assert_eq!(stats.single.confirmed_count, 8);
+        assert!(stats.last_burst_started_ts.is_none());
     }
 
     #[test]
