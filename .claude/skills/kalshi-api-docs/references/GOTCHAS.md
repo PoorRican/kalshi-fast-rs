@@ -11,10 +11,14 @@ This applies to WebSockets.
 
 The external API hosts were introduced on 2026-05-07. Use these:
 
-- Live REST root: `https://external-api.kalshi.com/trade-api/v2`
+- Live REST root: `https://external-api.kalshi.com/trade-api/v2` for `POST`/`PUT`/`DELETE`;
+  `https://external-api-read.kalshi.com/trade-api/v2` for every `GET`
 - Live WebSocket root: `wss://external-api-ws.kalshi.com/trade-api/ws/v2`
-- Demo REST root: `https://external-api.demo.kalshi.co/trade-api/v2`
+- Demo REST root: `https://external-api.demo.kalshi.co/trade-api/v2` for `POST`/`PUT`/`DELETE`;
+  `https://external-api-read.demo.kalshi.co/trade-api/v2` for every `GET`
 - Demo WebSocket root: `wss://external-api-ws.demo.kalshi.co/trade-api/ws/v2`
 - Demo credentials are separate from live credentials.
 
-The old hosts (`api.elections.kalshi.com`, `demo-api.kalshi.co`) are no longer used as of 0.5.0.
+The dedicated trading hosts stop accepting `GET` on 2026-12-28 (demo) and 2027-01-14 (production).
+The shared hosts (`api.elections.kalshi.com`, `demo-api.kalshi.co`) still accept reads and writes;
+the crate has not used them since 0.5.0, and the bundled scripts still do.

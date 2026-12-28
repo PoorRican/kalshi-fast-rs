@@ -91,6 +91,10 @@ pub struct RFQ {
     pub mve_collection_ticker: Option<String>,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub mve_selected_legs: Vec<MveSelectedLeg>,
+    /// Combo legs that may lose while the combo still pays Yes. Present on
+    /// combo RFQs; `None` on a combo means the rule is unknown, not standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub rest_remainder: Option<bool>,
     #[serde(default)]
@@ -151,7 +155,26 @@ pub struct GetQuoteResponse {
     pub quote: Quote,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct QuoteCounts {
+    pub accepted_count: i64,
+    /// Confirmed quotes, apart from any in `penalized_count`.
+    pub confirmed_count: i64,
+    /// Quotes cancelled in a way that counts toward your quote timeout.
+    pub penalized_count: i64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetQuoteStatsResponse {
+    pub single: QuoteCounts,
+    /// An accepted batch quote counts once.
+    pub batch: QuoteCounts,
+    /// Omitted if you have had no burst.
+    #[serde(default)]
+    pub last_burst_started_ts: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct CreateQuoteRequest {
     pub rfq_id: String,
     pub yes_bid: String,
@@ -161,6 +184,10 @@ pub struct CreateQuoteRequest {
     pub post_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subaccount: Option<u32>,
+    /// The RFQ's `allowed_leg_misses` as priced. Required when that value is
+    /// above 0; omitting it and `0` mean the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_leg_misses: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -207,7 +234,7 @@ pub struct GetRFQResponse {
     pub rfq: RFQ,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct CreateRFQRequest {
     pub market_ticker: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -215,6 +242,7 @@ pub struct CreateRFQRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contracts_fp: Option<FixedPointCount>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[deprecated(note = "deprecated by Kalshi; use target_cost_dollars")]
     pub target_cost_centi_cents: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_cost_dollars: Option<FixedPointDollars>,
@@ -354,6 +382,55 @@ impl KalshiRestClient {
         let path = Self::full_path("/communications/block-trade-proposals");
         self.send(Method::POST, &path, Option::<&()>::None, Some(&body), true)
             .await
+    }
+
+    /// Cancels a proposal you made; `409` if it is no longer pending.
+    pub async fn cancel_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}"
+        ));
+        self.send(
+            Method::DELETE,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    pub async fn reject_block_trade_proposal(
+        &self,
+        block_trade_proposal_id: &str,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path(&format!(
+            "/communications/block-trade-proposals/{block_trade_proposal_id}/reject"
+        ));
+        self.send(
+            Method::POST,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    /// Accepted, confirmed and penalized quote counts over your latest
+    /// 10,000 accepted quotes, and when your latest quote burst began.
+    pub async fn get_quote_stats(&self) -> Result<GetQuoteStatsResponse, KalshiError> {
+        let path = Self::full_path("/communications/quotes/stats");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
     }
 
     pub async fn accept_block_trade_proposal(
@@ -622,6 +699,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn rfq_and_quote_requests_preserve_fee_privacy_and_post_only_flags() {
         let rfq = CreateRFQRequest {
             market_ticker: "MARKET".into(),
@@ -647,8 +725,17 @@ mod tests {
             rest_remainder: true,
             post_only: Some(true),
             subaccount: None,
+            allowed_leg_misses: None,
         };
-        assert_eq!(serde_json::to_value(quote).unwrap()["post_only"], true);
+        let mut value = serde_json::to_value(quote.clone()).unwrap();
+        assert_eq!(value["post_only"], true);
+        assert!(value.get("allowed_leg_misses").is_none());
+        value = serde_json::to_value(CreateQuoteRequest {
+            allowed_leg_misses: Some(1),
+            ..quote
+        })
+        .unwrap();
+        assert_eq!(value["allowed_leg_misses"], 1);
     }
 
     #[test]

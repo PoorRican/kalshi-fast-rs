@@ -558,7 +558,9 @@ async fn test_get_structured_target() {
     .expect("request failed");
 
     assert_eq!(
-        resp.structured_target.id.as_deref(),
+        resp.structured_target
+            .and_then(|target| target.id)
+            .as_deref(),
         Some(target_id.as_str())
     );
 }

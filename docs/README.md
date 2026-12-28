@@ -3,8 +3,9 @@
 ## Spec Notes
 - Spec notes: `docs/spec-parity.md`
 
-The unreleased `0.11.0` refresh is source-breaking (deprecated `no_sub_title` and
-Perps `exchange_index` are now optional and `#[deprecated]`) on top of the `0.10.0` cutover. The
+The unreleased `0.12.0` refresh is source-breaking on top of `0.11.0`: REST reads move to
+`KalshiEnvironment::rest_read_origin`, deprecated cent fields become optional and
+`#[deprecated]`, and removed Market fields are dropped (see "Migrating from 0.11"). The
 compatibility tuple in [`CHANGELOG.md`](../CHANGELOG.md) records the exact
 published Predictions and perps specifications, rather than treating the crate
 version or unchanged AsyncAPI version as a freshness signal.
@@ -88,6 +89,23 @@ future default flip followed by removal of the flag. Existing NO-leg consumers
 must coordinate their conversion and persisted data regime before opting in.
 Likewise, `update_interval_ms` remains opt-in; accepting its published schema
 does not establish that its future-dated rollout has occurred.
+
+## Migrating from 0.11
+
+- REST `GET` requests go to `rest_read_origin` (`external-api-read.*`); `POST`, `PUT` and
+  `DELETE` stay on `rest_origin`. `KalshiEnvironment::demo()` and `production()` set both. If you
+  build the struct yourself, add the field, or call
+  `KalshiEnvironment::with_single_rest_origin(origin, ws_url, margin_ws_url)` for a shared host,
+  proxy or mock. Allow outbound HTTPS to the read host. Paths and signing are unchanged.
+- Read `portfolio_value_dollars`, `total_resting_order_value_dollars`, `revenue_dollars` and
+  `value_dollars`. The cent fields are `Option`, deprecated, and round fractions of a cent down.
+- Replace `Market::expiration_time` with `latest_expiration_time`. `functional_strike` is gone.
+- Add wildcard or new arms where you match `PaymentType`, `MarginSubaccountType`,
+  `MarginMarketStatus`, `MarginLastUpdateReason`, `WsDataMessageV2` or `MarginDataMessage`.
+  Accept `ManagedIsolated` wherever you look for isolated Perps positions.
+- Request literals need the new optional fields (`instrument_type`, `allowed_leg_misses`,
+  `match_ids`, `sort_by`, slippage caps); `..Default::default()` works where the type has a default.
+- Move `fill`/`user_orders` connections from `warp_ws_url()` to `user_ws_url()`.
 
 ## Migrating from 0.9
 

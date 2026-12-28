@@ -37,7 +37,9 @@ pub struct GetStructuredTargetsResponse {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GetStructuredTargetResponse {
-    pub structured_target: StructuredTarget,
+    /// Not required by the schema.
+    #[serde(default)]
+    pub structured_target: Option<StructuredTarget>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

@@ -23,6 +23,8 @@ pub struct WsOkPayload {
     pub market_ids: Option<Vec<String>>,
     pub index_ids: Option<Vec<String>>,
     pub underlying_tickers: Option<Vec<String>>,
+    /// Current eBattle match filter after an update; all-mode is `["all"]`.
+    pub match_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -35,6 +37,8 @@ pub struct WsOkPayloadRef<'a> {
     pub index_ids: Option<Vec<Cow<'a, str>>>,
     #[serde(default, borrow, deserialize_with = "optional_borrowed_strings")]
     pub underlying_tickers: Option<Vec<Cow<'a, str>>>,
+    #[serde(default, borrow, deserialize_with = "optional_borrowed_strings")]
+    pub match_ids: Option<Vec<Cow<'a, str>>>,
 }
 
 fn optional_borrowed_strings<'de, D>(
@@ -73,6 +77,7 @@ impl<'a> WsOkPayloadRef<'a> {
             market_ids: own(self.market_ids),
             index_ids: own(self.index_ids),
             underlying_tickers: own(self.underlying_tickers),
+            match_ids: own(self.match_ids),
         }
     }
 }
@@ -316,6 +321,42 @@ impl WsEnvelope {
                 sending_ts_ms,
                 msg: parse_msg(&msg)?,
             })),
+            WsMsgType::EventFinalized => Ok(WsMessageV2::Data(WsDataMessageV2::EventFinalized {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg: parse_msg(&msg)?,
+            })),
+            WsMsgType::MilestoneUpdated => {
+                Ok(WsMessageV2::Data(WsDataMessageV2::MilestoneUpdated {
+                    sid,
+                    seq,
+                    sending_ts_ms,
+                    msg: parse_msg(&msg)?,
+                }))
+            }
+            WsMsgType::CoverMarketLifecycle => {
+                Ok(WsMessageV2::Data(WsDataMessageV2::CoverMarketLifecycle {
+                    sid,
+                    seq,
+                    sending_ts_ms,
+                    msg: parse_msg(&msg)?,
+                }))
+            }
+            WsMsgType::EbattleScores => Ok(WsMessageV2::Data(WsDataMessageV2::EbattleScores {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg: parse_msg(&msg)?,
+            })),
+            WsMsgType::EbattleScoresMatchlist => {
+                Ok(WsMessageV2::Data(WsDataMessageV2::EbattleScoresMatchlist {
+                    sid,
+                    seq,
+                    sending_ts_ms,
+                    msg: parse_msg(&msg)?,
+                }))
+            }
             WsMsgType::RfqCreated => Ok(WsMessageV2::Data(WsDataMessageV2::Communications {
                 sid,
                 seq,
@@ -651,6 +692,42 @@ impl<'a> WsEnvelopeRef<'a> {
                 sending_ts_ms,
                 msg: parse_borrowed_msg(msg)?,
             })),
+            WsMsgType::EventFinalized => Ok(WsMessageRef::Data(WsDataMessageRef::EventFinalized {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg: parse_borrowed_msg(msg)?,
+            })),
+            WsMsgType::MilestoneUpdated => {
+                Ok(WsMessageRef::Data(WsDataMessageRef::MilestoneUpdated {
+                    sid,
+                    seq,
+                    sending_ts_ms,
+                    msg: parse_borrowed_msg(msg)?,
+                }))
+            }
+            WsMsgType::CoverMarketLifecycle => {
+                Ok(WsMessageRef::Data(WsDataMessageRef::CoverMarketLifecycle {
+                    sid,
+                    seq,
+                    sending_ts_ms,
+                    msg: parse_borrowed_msg(msg)?,
+                }))
+            }
+            WsMsgType::EbattleScores => Ok(WsMessageRef::Data(WsDataMessageRef::EbattleScores {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg: parse_borrowed_msg(msg)?,
+            })),
+            WsMsgType::EbattleScoresMatchlist => Ok(WsMessageRef::Data(
+                WsDataMessageRef::EbattleScoresMatchlist {
+                    sid,
+                    seq,
+                    sending_ts_ms,
+                    msg: parse_borrowed_msg(msg)?,
+                },
+            )),
             WsMsgType::RfqCreated => Ok(WsMessageRef::Data(WsDataMessageRef::Communications {
                 sid,
                 seq,
@@ -916,6 +993,36 @@ pub enum WsDataMessageV2 {
         sending_ts_ms: Option<i64>,
         msg: WsEventFeeUpdate,
     },
+    EventFinalized {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsEventFinalized,
+    },
+    MilestoneUpdated {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsMilestoneUpdated,
+    },
+    CoverMarketLifecycle {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsMarketLifecycleV2,
+    },
+    EbattleScores {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsEbattleScores,
+    },
+    EbattleScoresMatchlist {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsEbattleScoresMatchlist,
+    },
     Communications {
         sid: Option<u64>,
         seq: Option<u64>,
@@ -985,6 +1092,11 @@ macro_rules! data_message_position {
             | Self::MultivariateMarketLifecycle { $field, .. }
             | Self::EventLifecycle { $field, .. }
             | Self::EventFeeUpdate { $field, .. }
+            | Self::EventFinalized { $field, .. }
+            | Self::MilestoneUpdated { $field, .. }
+            | Self::CoverMarketLifecycle { $field, .. }
+            | Self::EbattleScores { $field, .. }
+            | Self::EbattleScoresMatchlist { $field, .. }
             | Self::Communications { $field, .. }
             | Self::OrderGroupUpdates { $field, .. }
             | Self::UserOrder { $field, .. }
@@ -1073,6 +1185,36 @@ pub enum WsDataMessageRef<'a> {
         seq: Option<u64>,
         sending_ts_ms: Option<i64>,
         msg: WsEventFeeUpdateRef<'a>,
+    },
+    EventFinalized {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsEventFinalizedRef<'a>,
+    },
+    MilestoneUpdated {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsMilestoneUpdatedRef<'a>,
+    },
+    CoverMarketLifecycle {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsMarketLifecycleV2Ref<'a>,
+    },
+    EbattleScores {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsEbattleScoresRef<'a>,
+    },
+    EbattleScoresMatchlist {
+        sid: Option<u64>,
+        seq: Option<u64>,
+        sending_ts_ms: Option<i64>,
+        msg: WsEbattleScoresMatchlistRef<'a>,
     },
     Communications {
         sid: Option<u64>,
@@ -1252,6 +1394,61 @@ impl<'a> WsDataMessageRef<'a> {
                 sending_ts_ms,
                 msg,
             } => WsDataMessageV2::EventFeeUpdate {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg: msg.into_owned(),
+            },
+            WsDataMessageRef::EventFinalized {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsDataMessageV2::EventFinalized {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg: msg.into_owned(),
+            },
+            WsDataMessageRef::MilestoneUpdated {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsDataMessageV2::MilestoneUpdated {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg: msg.into_owned(),
+            },
+            WsDataMessageRef::CoverMarketLifecycle {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsDataMessageV2::CoverMarketLifecycle {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg: msg.into_owned(),
+            },
+            WsDataMessageRef::EbattleScores {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsDataMessageV2::EbattleScores {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg: msg.into_owned(),
+            },
+            WsDataMessageRef::EbattleScoresMatchlist {
+                sid,
+                seq,
+                sending_ts_ms,
+                msg,
+            } => WsDataMessageV2::EbattleScoresMatchlist {
                 sid,
                 seq,
                 sending_ts_ms,
@@ -2057,5 +2254,81 @@ mod tests {
             msg,
             WsMessageRef::Data(WsDataMessageRef::Ticker { .. })
         ));
+    }
+
+    #[test]
+    fn december_lifecycle_feed_and_cover_messages_parse_owned_and_borrowed() {
+        let frames: &[(&[u8], &str)] = &[
+            (
+                br#"{"type":"event_finalized","sid":1,"seq":2,"msg":{"event_ticker":"E","finalized_ts":1700000000}}"#,
+                "event_finalized",
+            ),
+            (
+                br#"{"type":"milestone_updated","sid":1,"seq":3,"msg":{"milestone_id":"m","last_updated_ts_us":1700000000000000,"milestone":{"id":"m","title":"Game","related_event_tickers":["E"],"primary_event_tickers":[]}}}"#,
+                "milestone_updated",
+            ),
+            (
+                br#"{"type":"cover_market_lifecycle","sid":2,"seq":1,"msg":{"market_ticker":"KXRFQRAINHOURS-X","event_type":"created","open_ts":1,"close_ts":2,"exchange_index":0,"price_level_structure":"linear_cent"}}"#,
+                "cover_market_lifecycle",
+            ),
+            (
+                br#"{"type":"ebattle_scores","sid":3,"seq":1,"msg":{"event_id":"e","match_id":"m","received_at":5,"data":"{\"home\":1}"}}"#,
+                "ebattle_scores",
+            ),
+            (
+                br#"{"type":"ebattle_scores_matchlist","id":4,"sid":3,"seq":2,"msg":{"match_ids":["m1","m2"]}}"#,
+                "ebattle_scores_matchlist",
+            ),
+        ];
+        for (frame, expected) in frames {
+            let owned = WsMessageV2::from_bytes(frame).unwrap();
+            let borrowed = WsMessageRef::from_bytes(frame)
+                .unwrap()
+                .into_owned()
+                .unwrap();
+            for message in [owned, borrowed] {
+                let name = match message {
+                    WsMessageV2::Data(WsDataMessageV2::EventFinalized { msg, seq, .. }) => {
+                        assert_eq!((msg.finalized_ts, seq), (1_700_000_000, Some(2)));
+                        "event_finalized"
+                    }
+                    WsMessageV2::Data(WsDataMessageV2::MilestoneUpdated { msg, .. }) => {
+                        assert_eq!(msg.milestone.title.as_deref(), Some("Game"));
+                        assert_eq!(msg.last_updated_ts_us, 1_700_000_000_000_000);
+                        "milestone_updated"
+                    }
+                    WsMessageV2::Data(WsDataMessageV2::CoverMarketLifecycle { msg, .. }) => {
+                        assert_eq!(msg.event_type, WsMarketLifecycleEventType::Created);
+                        assert!(msg.additional_metadata.is_none());
+                        "cover_market_lifecycle"
+                    }
+                    WsMessageV2::Data(WsDataMessageV2::EbattleScores { msg, .. }) => {
+                        assert_eq!(msg.data, r#"{"home":1}"#);
+                        "ebattle_scores"
+                    }
+                    WsMessageV2::Data(WsDataMessageV2::EbattleScoresMatchlist { msg, .. }) => {
+                        assert_eq!(msg.match_ids, ["m1", "m2"]);
+                        "ebattle_scores_matchlist"
+                    }
+                    other => panic!("unexpected message {other:?}"),
+                };
+                assert_eq!(name, *expected);
+            }
+        }
+
+        let ok = br#"{"type":"ok","id":2,"sid":3,"seq":1,"msg":{"match_ids":["all"]}}"#;
+        match WsMessageV2::from_bytes(ok).unwrap() {
+            WsMessageV2::Ok { msg: Some(msg), .. } => {
+                assert_eq!(msg.match_ids.as_deref(), Some(&["all".to_string()][..]));
+            }
+            other => panic!("expected ok, got {other:?}"),
+        }
+        let rfq = br#"{"type":"rfq_created","sid":4,"seq":1,"msg":{"id":"r","creator_id":"c","market_ticker":"KXMVE-1","created_ts":"t","mve_collection_ticker":"KXMVE","allowed_leg_misses":1}}"#;
+        match WsMessageV2::from_bytes(rfq).unwrap() {
+            WsMessageV2::Data(WsDataMessageV2::Communications { msg, .. }) => {
+                assert!(format!("{msg:?}").contains("allowed_leg_misses: Some(1)"));
+            }
+            other => panic!("expected rfq_created, got {other:?}"),
+        }
     }
 }

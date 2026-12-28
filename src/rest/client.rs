@@ -136,6 +136,7 @@ impl KalshiRestClientBuilder {
         Ok(KalshiRestClient {
             http,
             rest_origin: self.env.rest_origin,
+            rest_read_origin: self.env.rest_read_origin,
             auth: self.auth,
             rate_limiter: Arc::new(RateLimiter::new(self.rate_limit_config)),
             retry_config: self.retry_config,
@@ -179,6 +180,7 @@ impl KalshiRestClientBuilder {
 pub struct KalshiRestClient {
     http: Client,
     rest_origin: Url,
+    rest_read_origin: Url,
     auth: Option<KalshiAuth>,
     rate_limiter: Arc<RateLimiter>,
     retry_config: RetryConfig,
@@ -230,8 +232,15 @@ impl KalshiRestClient {
         format!("{REST_PREFIX}{endpoint_path}")
     }
 
-    pub(crate) fn build_url(&self, full_path: &str) -> Result<Url, KalshiError> {
-        Ok(self.rest_origin.join(full_path)?)
+    /// `GET` goes to the read origin; every other method stays on the trading
+    /// origin. Path, query and signature are identical on both.
+    pub(crate) fn build_url(&self, method: &Method, full_path: &str) -> Result<Url, KalshiError> {
+        let origin = if method == Method::GET {
+            &self.rest_read_origin
+        } else {
+            &self.rest_origin
+        };
+        Ok(origin.join(full_path)?)
     }
 
     pub(crate) fn insert_auth_headers(
@@ -272,7 +281,7 @@ impl KalshiRestClient {
         B: Serialize + ?Sized,
         T: DeserializeOwned,
     {
-        let url = self.build_url(full_path)?;
+        let url = self.build_url(&method, full_path)?;
         let auth = if require_auth {
             Some(
                 self.auth
@@ -576,11 +585,36 @@ mod tests {
     }
 
     fn test_env(rest_origin: Url) -> KalshiEnvironment {
-        KalshiEnvironment {
+        KalshiEnvironment::with_single_rest_origin(
             rest_origin,
-            ws_url: "ws://127.0.0.1/".to_string(),
-            margin_ws_url: "ws://127.0.0.1/".to_string(),
+            "ws://127.0.0.1/",
+            "ws://127.0.0.1/",
+        )
+    }
+
+    #[test]
+    fn get_uses_read_origin_and_writes_use_trading_origin() {
+        let client = KalshiRestClient::new(KalshiEnvironment::production());
+        let path = KalshiRestClient::full_path("/portfolio/orders");
+        assert_eq!(
+            client.build_url(&Method::GET, &path).unwrap().as_str(),
+            "https://external-api-read.kalshi.com/trade-api/v2/portfolio/orders"
+        );
+        for method in [Method::POST, Method::PUT, Method::DELETE] {
+            assert_eq!(
+                client.build_url(&method, &path).unwrap().as_str(),
+                "https://external-api.kalshi.com/trade-api/v2/portfolio/orders"
+            );
         }
+        let demo = KalshiRestClient::new(KalshiEnvironment::demo());
+        assert_eq!(
+            demo.build_url(&Method::GET, &path).unwrap().host_str(),
+            Some("external-api-read.demo.kalshi.co")
+        );
+        assert_eq!(
+            demo.build_url(&Method::DELETE, &path).unwrap().host_str(),
+            Some("external-api.demo.kalshi.co")
+        );
     }
 
     #[test]

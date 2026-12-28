@@ -40,16 +40,9 @@ async fn main() -> anyhow::Result<()> {
     let rfq = client
         .create_rfq(CreateRFQRequest {
             market_ticker,
-            contracts: None,
             contracts_fp: Some("10.00".to_string()),
-            target_cost_centi_cents: None,
-            target_cost_dollars: None,
-            target_cost_excludes_fees: None,
-            obscure_creator_id: None,
             rest_remainder: true,
-            replace_existing: None,
-            subtrader_id: None,
-            subaccount: None,
+            ..Default::default()
         })
         .await?;
     println!("created rfq_id={}", rfq.id);
@@ -60,8 +53,7 @@ async fn main() -> anyhow::Result<()> {
             yes_bid: "0.5200".to_string(),
             no_bid: "0.4800".to_string(),
             rest_remainder: true,
-            post_only: None,
-            subaccount: None,
+            ..Default::default()
         })
         .await?;
     println!("created quote_id={}", quote.id);

@@ -97,6 +97,7 @@ pub struct EventData {
     #[serde(default)]
     pub sub_title: Option<String>,
     #[serde(default)]
+    #[deprecated(note = "deprecated by Kalshi; use the series-level category")]
     pub category: Option<String>,
     #[serde(default)]
     pub strike_date: Option<String>,
@@ -145,6 +146,7 @@ pub struct GetEventParams {
 pub struct GetEventResponse {
     pub event: EventData,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
+    #[deprecated(note = "deprecated by Kalshi; use event.markets with with_nested_markets")]
     pub markets: Vec<Market>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,

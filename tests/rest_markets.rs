@@ -362,6 +362,7 @@ async fn test_get_markets_mve_filter_only() {
 /// batch of live demo markets. Intended to be run with `-- --nocapture` to
 /// gather evidence before any breaking type tightening.
 #[tokio::test]
+#[allow(deprecated)]
 async fn audit_market_option_fields() {
     let client = common::demo_client();
 
