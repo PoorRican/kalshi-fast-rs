@@ -394,6 +394,8 @@ async fn audit_market_option_fields() {
         markets.markets.iter().map(|m| m.rules_primary.is_none()),
     ));
     let status_none = count_none(Box::new(markets.markets.iter().map(|m| m.status.is_none())));
+    // `title` is deprecated upstream; the audit still reports how often it is sent.
+    #[allow(deprecated)]
     let title_none = count_none(Box::new(markets.markets.iter().map(|m| m.title.is_none())));
 
     eprintln!("--- Market Option<_> audit (n = {n}) ---");

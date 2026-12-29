@@ -188,8 +188,10 @@
 //! Short notes on known spec-to-crate distinctions live in
 //! `docs/spec-parity.md`.
 //!
-//! The unreleased `0.11.0` snapshot is dated November 3, 2026 (Predictions
-//! OpenAPI `3.35.0`; AsyncAPI `2.0.0`). Published future-dated schemas do not
+//! The unreleased `0.12.0` snapshot is dated December 29, 2026 (Predictions
+//! OpenAPI `3.42.0`; AsyncAPI `2.0.0`). REST `GET` requests go to
+//! [`KalshiEnvironment::rest_read_origin`]; other methods go to
+//! [`KalshiEnvironment::rest_origin`]. Published future-dated schemas do not
 //! establish a live rollout. Deprecated quote aliases, unpublished `x-excluded`
 //! REST operations, FIX, and the separate Clearing Member API are not exposed.
 //!

@@ -3,11 +3,28 @@
 ## Spec Notes
 - Spec notes: `docs/spec-parity.md`
 
-The unreleased `0.11.0` refresh is source-breaking (deprecated `no_sub_title` and
-Perps `exchange_index` are now optional and `#[deprecated]`) on top of the `0.10.0` cutover. The
+The unreleased `0.12.0` refresh is source-breaking: `KalshiEnvironment` gains
+`rest_read_origin` (every REST `GET` goes to Kalshi's read host), removed market
+fields are dropped, and more deprecated fields become optional and
+`#[deprecated]`. See the `Breaking` section of the changelog entry. The
 compatibility tuple in [`CHANGELOG.md`](../CHANGELOG.md) records the exact
 published Predictions and perps specifications, rather than treating the crate
 version or unchanged AsyncAPI version as a freshness signal.
+
+## REST Hosts
+Kalshi's dedicated trading hosts no longer serve REST `GET` (demo since
+December 28, 2026; production from January 14, 2027 at 3:00 AM ET) and answer
+`410 read_endpoint_moved`. `KalshiEnvironment::demo()` and `::production()` set
+`rest_read_origin` to the read host and `rest_origin` to the trading host, and
+`KalshiRestClient` picks the origin by HTTP method. Paths, query parameters and
+signing are unchanged. Allow outbound HTTPS to both hosts. For a shared host
+(`api.elections.kalshi.com`, `demo-api.kalshi.co`), a proxy, or a PrivateLink
+endpoint, use `with_shared_rest_origin(url)` or set the two fields yourself;
+PrivateLink needs a separate interface endpoint for the read host.
+
+Per-user WebSocket updates (`fill`, `user_orders`) have dedicated lower-latency
+hosts: `KalshiEnvironment::user_ws_url()` and `margin_user_ws_url()`. The
+`warp_ws_url()` helpers point at hosts Kalshi has deprecated.
 
 ## WebSocket Auth
 Kalshi WebSocket connections require authentication, even when subscribing to public channels. Use `KalshiWsClient::connect_authenticated` and provide `KALSHI_KEY_ID` and `KALSHI_PRIVATE_KEY_PATH`.

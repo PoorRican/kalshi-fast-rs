@@ -136,6 +136,7 @@ impl KalshiRestClientBuilder {
         Ok(KalshiRestClient {
             http,
             rest_origin: self.env.rest_origin,
+            rest_read_origin: self.env.rest_read_origin,
             auth: self.auth,
             rate_limiter: Arc::new(RateLimiter::new(self.rate_limit_config)),
             retry_config: self.retry_config,
@@ -179,6 +180,7 @@ impl KalshiRestClientBuilder {
 pub struct KalshiRestClient {
     http: Client,
     rest_origin: Url,
+    rest_read_origin: Url,
     auth: Option<KalshiAuth>,
     rate_limiter: Arc<RateLimiter>,
     retry_config: RetryConfig,
@@ -230,8 +232,14 @@ impl KalshiRestClient {
         format!("{REST_PREFIX}{endpoint_path}")
     }
 
-    pub(crate) fn build_url(&self, full_path: &str) -> Result<Url, KalshiError> {
-        Ok(self.rest_origin.join(full_path)?)
+    /// `GET` goes to the read host; every other method goes to the trading host.
+    pub(crate) fn build_url(&self, method: &Method, full_path: &str) -> Result<Url, KalshiError> {
+        let origin = if *method == Method::GET {
+            &self.rest_read_origin
+        } else {
+            &self.rest_origin
+        };
+        Ok(origin.join(full_path)?)
     }
 
     pub(crate) fn insert_auth_headers(
@@ -272,7 +280,7 @@ impl KalshiRestClient {
         B: Serialize + ?Sized,
         T: DeserializeOwned,
     {
-        let url = self.build_url(full_path)?;
+        let url = self.build_url(&method, full_path)?;
         let auth = if require_auth {
             Some(
                 self.auth
@@ -577,6 +585,7 @@ mod tests {
 
     fn test_env(rest_origin: Url) -> KalshiEnvironment {
         KalshiEnvironment {
+            rest_read_origin: rest_origin.clone(),
             rest_origin,
             ws_url: "ws://127.0.0.1/".to_string(),
             margin_ws_url: "ws://127.0.0.1/".to_string(),
@@ -699,6 +708,57 @@ mod tests {
         match err {
             KalshiError::InvalidParams(message) => {
                 assert!(message.contains("invalid proxy configuration"));
+            }
+            other => panic!("unexpected error: {:?}", other),
+        }
+    }
+
+    #[tokio::test]
+    async fn get_uses_read_origin_and_writes_use_trading_origin() {
+        let (read_origin, read_hits, read_server) =
+            spawn_http_sequence_server(vec![TestHttpResponse::new(
+                StatusCode::OK,
+                r#"{"exchange_active":true,"trading_active":true}"#,
+            )])
+            .await;
+        let (trade_origin, trade_hits, trade_server) =
+            spawn_http_sequence_server(vec![TestHttpResponse::new(StatusCode::OK, "{}")]).await;
+
+        let mut env = test_env(trade_origin);
+        env.rest_read_origin = read_origin;
+        let client = KalshiRestClient::builder(env)
+            .build()
+            .expect("build client");
+
+        client.get_exchange_status().await.expect("GET succeeds");
+        assert_eq!(read_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(trade_hits.load(Ordering::Relaxed), 0);
+
+        let path = KalshiRestClient::full_path("/write");
+        let _: serde_json::Value = client
+            .send(
+                Method::POST,
+                &path,
+                Option::<&()>::None,
+                Some(&serde_json::json!({})),
+                false,
+            )
+            .await
+            .expect("POST succeeds");
+        assert_eq!(read_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(trade_hits.load(Ordering::Relaxed), 1);
+        read_server.await.expect("server").expect("server ok");
+        trade_server.await.expect("server").expect("server ok");
+    }
+
+    #[test]
+    fn http_error_parses_msg_only_body() {
+        let err = build_http_error(StatusCode::BAD_REQUEST, br#"{"msg":"invalid limit"}"#, None);
+        match err {
+            KalshiError::Http { api_error, .. } => {
+                let api_error = api_error.expect("expected api error");
+                assert!(api_error.code.is_none());
+                assert_eq!(api_error.message.as_deref(), Some("invalid limit"));
             }
             other => panic!("unexpected error: {:?}", other),
         }

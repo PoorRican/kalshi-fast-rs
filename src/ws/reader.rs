@@ -380,6 +380,7 @@ mod tests {
         let auth = load_test_auth();
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{}", addr),
             margin_ws_url: format!("ws://{}", addr),
         };
@@ -434,6 +435,7 @@ mod tests {
         let auth = load_test_auth();
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{}", addr),
             margin_ws_url: format!("ws://{}", addr),
         };
@@ -499,6 +501,7 @@ mod tests {
 
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
         };
@@ -521,6 +524,7 @@ mod tests {
             client,
             KalshiEnvironment {
                 rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+                rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
                 ws_url: format!("ws://{addr}"),
                 margin_ws_url: format!("ws://{addr}"),
             },
@@ -565,6 +569,7 @@ mod tests {
         });
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
         };
@@ -733,6 +738,7 @@ mod tests {
         let auth = load_test_auth();
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
         };
@@ -792,6 +798,7 @@ mod tests {
         });
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
         };
@@ -829,6 +836,7 @@ mod tests {
         });
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
         };
@@ -881,6 +889,7 @@ mod tests {
         });
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
         };
@@ -913,6 +922,7 @@ mod tests {
         });
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
         };
@@ -969,6 +979,7 @@ mod tests {
         });
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
         };
@@ -1030,6 +1041,7 @@ mod tests {
         });
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
         };
@@ -1094,6 +1106,7 @@ mod tests {
         });
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
         };
@@ -1156,6 +1169,7 @@ mod tests {
         });
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{addr}"),
             margin_ws_url: format!("ws://{addr}"),
         };
@@ -1217,6 +1231,7 @@ mod tests {
         let auth = load_test_auth();
         let env = KalshiEnvironment {
             rest_origin: Url::parse("http://127.0.0.1/").expect("url"),
+            rest_read_origin: Url::parse("http://127.0.0.1/").expect("url"),
             ws_url: format!("ws://{}", addr),
             margin_ws_url: format!("ws://{}", addr),
         };

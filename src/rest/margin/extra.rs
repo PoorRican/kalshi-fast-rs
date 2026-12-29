@@ -26,7 +26,6 @@ pub enum MarginCorporateActionStatus {
     Scheduled,
     Cancelled,
     Applied,
-    Lapsed,
 }
 
 /// Cancelled notices omit their terms and execution time. Other statuses have
@@ -60,6 +59,20 @@ pub struct MarginCorporateActionCashTerms {
     pub cash_per_contract: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ex_date: Option<String>,
+    /// Whether the approved cash action calls for a settlement mark price
+    /// adjustment. Required upstream from the 2026-12-31 release; absent on
+    /// earlier responses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adjust_mark_price: Option<bool>,
+    /// Required upstream from the 2026-12-31 release; absent before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub halts_trading: Option<bool>,
+    /// Scheduled halt at `execution_time`; omitted when trading continues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub halt_time: Option<String>,
+    /// Scheduled reopening, when available. Trading may resume later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reopen_time: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +83,14 @@ pub struct MarginCorporateActionSplitTerms {
     pub ratio_new: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ex_date: Option<String>,
+    /// Always true for stock splits. Required upstream from the 2026-12-31
+    /// release; absent before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub halts_trading: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub halt_time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reopen_time: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +124,115 @@ pub struct MarginHolidayWindow {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarginMarketScheduleDetails {
     pub kalshi_trading_holidays: Vec<MarginHolidayWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kalshi_trading_schedule: Option<MarginTradingCronSchedule>,
+}
+
+/// Recurring trading sessions as five-field cron expressions (day of week 0
+/// is Sunday), evaluated in `timezone`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarginTradingCronSchedule {
+    pub timezone: String,
+    pub open_crons: Vec<String>,
+    pub close_crons: Vec<String>,
+}
+
+/// `GET /margin/corporate_action_payment_history` query. Dates are inclusive
+/// UTC `YYYY-MM-DD`.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct GetMarginCorporateActionPaymentHistoryParams {
+    pub start_date: String,
+    pub end_date: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subaccount: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarginCorporateActionPaymentType {
+    CashDividend,
+    SpecialDividend,
+    SpinOff,
+}
+
+/// Cash received or paid for a cash corporate action. Stock split
+/// adjustments are not listed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarginCorporateActionPaymentHistoryEntry {
+    /// The `id` of the notice in `GET /margin/corporate_actions`.
+    pub corporate_action_id: String,
+    #[serde(rename = "type")]
+    pub action_type: MarginCorporateActionPaymentType,
+    pub market_ticker: String,
+    /// The action's execution time; the cash can post after it.
+    pub payment_time: String,
+    /// Gross dollars before withholding (positive = received).
+    pub payment_amount: String,
+    /// Signed position the payment was computed on.
+    pub quantity: String,
+    /// Required but nullable upstream.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub subaccount_number: Option<i64>,
+    pub subaccount_type: MarginSubaccountType,
+    /// Subtract from `payment_amount` for the net cash amount.
+    pub withholding_amount: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GetMarginCorporateActionPaymentHistoryResponse {
+    /// Newest first.
+    pub payment_history: Vec<MarginCorporateActionPaymentHistoryEntry>,
+}
+
+/// Account-level initial margin cap for an FCM. `im_cap` is absent when no
+/// cap is set.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GetFCMIMCapResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub im_cap: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_im: Option<String>,
+}
+
+/// Non-negative fixed-point dollars; zero freezes new risk.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateFCMIMCapRequest {
+    pub im_cap: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarginPositionSide {
+    Long,
+    Short,
+}
+
+/// Move a position from a subtrader to a subtrader under your error account.
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateMarginFCMPositionTransferRequest {
+    pub source_subtrader_id: String,
+    /// Created if it does not exist.
+    pub target_subtrader_id: String,
+    /// Supply a ticker or market ID; ticker takes precedence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub market_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instrument_type: Option<MarginInstrumentType>,
+    pub side: MarginPositionSide,
+    pub count: String,
+    /// Dollars per contract; both sides' cost basis moves at this price.
+    pub price: String,
+    /// UUID making the request idempotent for the source subtrader.
+    pub client_transfer_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateMarginFCMPositionTransferResponse {
+    pub position_transfer_id: String,
 }
 
 /// The response itself is a map keyed by market ticker, not an envelope.
@@ -209,6 +339,21 @@ pub struct SetIsolatedExitTriggerRequest {
     pub trail_amount: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trail_bps: Option<i32>,
+    /// Slippage cap for the stop-loss or trailing stop, in dollars past the
+    /// mark. Mutually exclusive with `stop_loss_slippage_bps`. An edit that
+    /// omits a leg's cap keeps it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_amount: Option<String>,
+    /// The same cap in basis points of the mark.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_bps: Option<i32>,
+    /// Slippage cap for the take-profit, in dollars past the take-profit
+    /// price. Mutually exclusive with `take_profit_slippage_bps`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_amount: Option<String>,
+    /// The same cap in basis points of the take-profit price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_bps: Option<i32>,
 }
 
 /// `count` and `anchor_order_id` are mutually exclusive. Either makes this an
@@ -232,6 +377,21 @@ pub struct SetCrossExitTriggerRequest {
     pub trail_amount: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trail_bps: Option<i32>,
+    /// Slippage cap for the stop-loss or trailing stop, in dollars past the
+    /// mark. Mutually exclusive with `stop_loss_slippage_bps`. An edit that
+    /// omits a leg's cap keeps it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_amount: Option<String>,
+    /// The same cap in basis points of the mark.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_bps: Option<i32>,
+    /// Slippage cap for the take-profit, in dollars past the take-profit
+    /// price. Mutually exclusive with `take_profit_slippage_bps`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_amount: Option<String>,
+    /// The same cap in basis points of the take-profit price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_bps: Option<i32>,
 }
 
 /// At least one bracket leg is required; an omitted leg is cleared.
@@ -241,6 +401,21 @@ pub struct UpdateExitTriggerRequest {
     pub stop_loss_price: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub take_profit_price: Option<String>,
+    /// Slippage cap for the stop-loss or trailing stop, in dollars past the
+    /// mark. Mutually exclusive with `stop_loss_slippage_bps`. An edit that
+    /// omits a leg's cap keeps it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_amount: Option<String>,
+    /// The same cap in basis points of the mark.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_bps: Option<i32>,
+    /// Slippage cap for the take-profit, in dollars past the take-profit
+    /// price. Mutually exclusive with `take_profit_slippage_bps`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_amount: Option<String>,
+    /// The same cap in basis points of the take-profit price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_bps: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -267,6 +442,16 @@ pub struct ExitTrigger {
     pub trail_amount: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trail_bps: Option<i32>,
+    /// Neither stop-loss cap is set when the leg uses the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_loss_slippage_bps: Option<i32>,
+    /// Neither take-profit cap is set when the leg uses the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_amount: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_profit_slippage_bps: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watermark_price: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -680,6 +865,59 @@ impl KalshiRestClient {
         .await
     }
 
+    /// Cash received or paid for cash dividends, special dividends and cash
+    /// spin-offs. Subaccount-restricted keys read their locked subaccount.
+    pub async fn get_margin_corporate_action_payment_history(
+        &self,
+        params: GetMarginCorporateActionPaymentHistoryParams,
+    ) -> Result<GetMarginCorporateActionPaymentHistoryResponse, KalshiError> {
+        let path = Self::full_path("/margin/corporate_action_payment_history");
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    pub async fn get_fcm_im_cap(&self) -> Result<GetFCMIMCapResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/im_cap");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    pub async fn update_fcm_im_cap(
+        &self,
+        body: &UpdateFCMIMCapRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/im_cap");
+        self.send(Method::PUT, &path, Option::<&()>::None, Some(body), true)
+            .await
+    }
+
+    pub async fn delete_fcm_im_cap(&self) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/im_cap");
+        self.send(
+            Method::DELETE,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
+    pub async fn create_margin_fcm_position_transfer(
+        &self,
+        body: &CreateMarginFCMPositionTransferRequest,
+    ) -> Result<CreateMarginFCMPositionTransferResponse, KalshiError> {
+        let path = Self::full_path("/margin/fcm/positions/transfers");
+        self.send(Method::POST, &path, Option::<&()>::None, Some(body), true)
+            .await
+    }
+
     /// Sets the member limit, which cannot raise the effective administrative limit.
     pub async fn update_fcm_notional_risk_limit(
         &self,
@@ -739,7 +977,7 @@ mod tests {
         );
         let update = UpdateExitTriggerRequest {
             stop_loss_price: Some("90.00".into()),
-            take_profit_price: None,
+            ..Default::default()
         };
         assert_eq!(
             serde_json::to_value(update).unwrap(),
@@ -814,11 +1052,122 @@ mod tests {
     }
 
     #[test]
+    fn corporate_action_halt_terms_status_set_and_payment_history_parse() {
+        // Terms as the 2026-12-31 release publishes them (YAML required set:
+        // cash {adjust_mark_price, halts_trading}, split {halts_trading}).
+        let cash: MarginCorporateActionCashTerms = serde_json::from_value(json!({
+            "cash_per_share": "0.4000", "cash_per_contract": "0.0080",
+            "ex_date": "2026-12-23", "adjust_mark_price": true, "halts_trading": true,
+            "halt_time": "2026-12-22T21:00:00Z", "reopen_time": "2026-12-23T09:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(cash.adjust_mark_price, Some(true));
+        assert_eq!(cash.halt_time.as_deref(), Some("2026-12-22T21:00:00Z"));
+        // Production on 2026-12-29 still omitted the new required flags.
+        let live: MarginCorporateActionCashTerms = serde_json::from_value(json!({
+            "cash_per_contract": "0.0080", "cash_per_share": "0.4000", "ex_date": "2026-12-23"
+        }))
+        .unwrap();
+        assert_eq!(live.halts_trading, None);
+        let split: MarginCorporateActionSplitTerms = serde_json::from_value(
+            json!({"ratio_old": "1", "ratio_new": "2", "halts_trading": true}),
+        )
+        .unwrap();
+        assert_eq!(split.halts_trading, Some(true));
+
+        for status in ["scheduled", "cancelled", "applied"] {
+            serde_json::from_value::<MarginCorporateActionStatus>(json!(status)).unwrap();
+        }
+        assert!(serde_json::from_value::<MarginCorporateActionStatus>(json!("lapsed")).is_err());
+
+        let entry = json!({
+            "corporate_action_id": "01a25970", "type": "cash_dividend",
+            "market_ticker": "KXDHRPERP", "payment_time": "2026-12-22T21:00:00Z",
+            "payment_amount": "0.0800", "quantity": "10.00", "subaccount_number": null,
+            "subaccount_type": "managed_isolated", "withholding_amount": "0.0000"
+        });
+        let history: GetMarginCorporateActionPaymentHistoryResponse =
+            serde_json::from_value(json!({"payment_history": [entry.clone()]})).unwrap();
+        assert!(matches!(
+            history.payment_history[0].subaccount_type,
+            MarginSubaccountType::ManagedIsolated
+        ));
+        assert_eq!(history.payment_history[0].subaccount_number, None);
+        let mut missing = entry;
+        missing.as_object_mut().unwrap().remove("subaccount_number");
+        assert!(
+            serde_json::from_value::<MarginCorporateActionPaymentHistoryEntry>(missing).is_err()
+        );
+
+        let params = GetMarginCorporateActionPaymentHistoryParams {
+            start_date: "2026-12-01".into(),
+            end_date: "2026-12-29".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(params).unwrap(),
+            json!({"start_date": "2026-12-01", "end_date": "2026-12-29"})
+        );
+    }
+
+    #[test]
+    fn exit_trigger_slippage_caps_and_fcm_types_round_trip() {
+        let update = UpdateExitTriggerRequest {
+            stop_loss_price: Some("90.00".into()),
+            stop_loss_slippage_bps: Some(50),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(update).unwrap(),
+            json!({"stop_loss_price": "90.00", "stop_loss_slippage_bps": 50})
+        );
+        let trigger: ExitTrigger = serde_json::from_value(json!({
+            "id": "t", "ticker": "KXBTCPERP", "kind": "bracket", "status": "active",
+            "stop_loss_price": "90.00", "stop_loss_slippage_amount": "0.5000",
+            "take_profit_price": "120.00", "take_profit_slippage_bps": 25,
+            "count": "0", "filled_count": "0",
+            "created_time": "2026-12-17T00:00:00Z", "updated_time": "2026-12-17T00:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(trigger.stop_loss_slippage_amount.as_deref(), Some("0.5000"));
+        assert_eq!(trigger.take_profit_slippage_bps, Some(25));
+        assert_eq!(trigger.stop_loss_slippage_bps, None);
+
+        let cap: GetFCMIMCapResponse = serde_json::from_value(json!({})).unwrap();
+        assert!(cap.im_cap.is_none() && cap.current_im.is_none());
+        let transfer = serde_json::to_value(CreateMarginFCMPositionTransferRequest {
+            source_subtrader_id: "u_a".into(),
+            target_subtrader_id: "e_b".into(),
+            ticker: Some("KXBTCPERP".into()),
+            market_id: None,
+            instrument_type: Some(MarginInstrumentType::Swap),
+            side: MarginPositionSide::Long,
+            count: "1.00".into(),
+            price: "63000.00".into(),
+            client_transfer_id: "00000000-0000-4000-8000-000000000000".into(),
+        })
+        .unwrap();
+        assert_eq!(transfer["side"], "long");
+        assert_eq!(transfer["instrument_type"], "swap");
+        assert!(transfer.get("market_id").is_none());
+
+        let details: MarginMarketScheduleDetails = serde_json::from_value(json!({
+            "kalshi_trading_holidays": [],
+            "kalshi_trading_schedule": {
+                "timezone": "America/New_York",
+                "open_crons": ["0 4 * * 1-5"], "close_crons": ["0 20 * * 1-5"]
+            }
+        }))
+        .unwrap();
+        assert_eq!(details.kalshi_trading_schedule.unwrap().open_crons.len(), 1);
+    }
+
+    #[test]
     fn corporate_action_terms_and_nullable_fields_round_trip() {
         let notices = json!({"corporate_actions":[
             {"id":"1","market_id":"m","market_ticker":"T","type":"cash_dividend","status":"scheduled","updated_ts":"2026-01-01T00:00:00Z","execution_time":null,"cash":{"cash_per_contract":"1.2500","ex_date":"2026-01-03"}},
             {"id":"2","market_id":"m","market_ticker":"T","type":"stock_split","status":"applied","updated_ts":"2026-01-01T00:00:00Z","split":{"ratio_old":"1","ratio_new":"2"}},
-            {"id":"3","market_id":"m","market_ticker":"T","type":"final_settlement","status":"lapsed","updated_ts":"2026-01-01T00:00:00Z","final_settlement":{"reason":"merger","settlement_price_per_share":"12.0000"}},
+            {"id":"3","market_id":"m","market_ticker":"T","type":"final_settlement","status":"applied","updated_ts":"2026-01-01T00:00:00Z","final_settlement":{"reason":"merger","settlement_price_per_share":"12.0000"}},
             {"id":"4","market_id":"m","market_ticker":"T","type":"ticker_change","status":"scheduled","updated_ts":"2026-01-01T00:00:00Z","ticker_change":{"old_ticker":"OLD","new_ticker":"NEW"}},
             {"id":"5","market_id":"m","market_ticker":"T","type":"spin_off","status":"cancelled","updated_ts":"2026-01-01T00:00:00Z","cash":null,"split":null,"final_settlement":null,"ticker_change":null}
         ]});

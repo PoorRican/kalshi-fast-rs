@@ -75,9 +75,11 @@ pub struct Order {
     pub client_order_id: String,
     pub ticker: String,
     /// Deprecated by the API; use `outcome_side` or `book_side`.
+    #[deprecated(note = "deprecated by Kalshi; use `outcome_side` / `book_side`")]
     #[serde(default)]
     pub side: Option<YesNo>,
     /// Deprecated by the API; use `outcome_side` or `book_side`.
+    #[deprecated(note = "deprecated by Kalshi; use `outcome_side` / `book_side`")]
     #[serde(default)]
     pub action: Option<BuySell>,
     /// Normalized outcome side (yes | no).
@@ -165,6 +167,32 @@ pub struct GetOrderQueuePositionResponse {
 pub struct GetOrderGroupsResponse {
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub order_groups: Vec<OrderGroup>,
+}
+
+/// A per-market weight on fills counted toward order group limits.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    /// 0 for primary, 1-63 for subaccounts.
+    pub subaccount_number: u32,
+    /// Contracts added to a group's rolling 15-second total per contract
+    /// matched in this market (0-10,000). `0` exempts the market.
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+/// `1` restores the default and `0` exempts the market. Applies to fills
+/// after the update and is cleared when the market settles.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    pub multiplier: u32,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -483,6 +511,29 @@ impl KalshiRestClient {
             .await
     }
 
+    /// List order group multipliers. `None` returns every subaccount's.
+    /// Prediction markets only.
+    pub async fn get_order_group_multipliers(
+        &self,
+        subaccount: Option<u32>,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Set a market's order group multiplier for a subaccount (default 0).
+    pub async fn update_order_group_multiplier(
+        &self,
+        params: SubaccountQueryParams,
+        body: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        self.send(Method::PUT, &path, Some(&params), Some(&body), true)
+            .await
+    }
+
     pub async fn create_order_group(
         &self,
         body: CreateOrderGroupRequest,
@@ -701,6 +752,33 @@ impl KalshiRestClient {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn order_group_multiplier_round_trips_required_set() {
+        let response: GetOrderGroupMultipliersResponse = serde_json::from_value(json!({
+            "order_group_multipliers": [{
+                "market_ticker": "T", "subaccount_number": 0, "multiplier": 0,
+                "exchange_index": 0, "last_updated_ts": "2026-12-17T00:00:00Z"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(response.order_group_multipliers[0].multiplier, 0);
+        assert!(
+            serde_json::from_value::<OrderGroupMultiplier>(json!({
+                "market_ticker": "T", "subaccount_number": 0, "multiplier": 1,
+                "exchange_index": 0
+            }))
+            .is_err()
+        );
+        let body = UpdateOrderGroupMultiplierRequest {
+            market_ticker: "T".into(),
+            multiplier: 10_000,
+        };
+        assert_eq!(
+            serde_json::to_value(body).unwrap(),
+            json!({"market_ticker": "T", "multiplier": 10000})
+        );
+    }
 
     #[test]
     fn orders_filter_accepts_published_boundaries() {
