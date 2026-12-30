@@ -106,6 +106,11 @@ pub struct WsRfqBatchCreated {
     pub created_ts: String,
     pub legs: Vec<WsRfqBatchLeg>,
     pub rfqs: Vec<WsRfqBatchChild>,
+    /// Selected legs that may lose while each child combo still pays Yes;
+    /// shared by every child. Absent when the rule could not be read, so the
+    /// batch's combos must not be assumed standard then.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
 }
 
 /// Borrowed version of [`WsRfqBatchCreated`].
@@ -121,6 +126,8 @@ pub struct WsRfqBatchCreatedRef<'a> {
     pub legs: Vec<WsRfqBatchLegRef<'a>>,
     #[serde(borrow)]
     pub rfqs: Vec<WsRfqBatchChildRef<'a>>,
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
 }
 
 impl<'a> WsRfqBatchCreatedRef<'a> {
@@ -139,6 +146,7 @@ impl<'a> WsRfqBatchCreatedRef<'a> {
                 .into_iter()
                 .map(WsRfqBatchChildRef::into_owned)
                 .collect(),
+            allowed_leg_misses: self.allowed_leg_misses,
         }
     }
 }

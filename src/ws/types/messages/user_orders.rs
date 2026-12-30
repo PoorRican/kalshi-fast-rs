@@ -14,8 +14,12 @@ pub enum WsLastUpdateReason {
     HaltCancel,
     Trade,
     PostOnlyCrossCancel,
+    /// `reduce_only` capped the order at placement.
     ReduceOnlyCancel,
     SettlementBoundsCancel,
+    /// A reason published after this crate's spec snapshot.
+    #[serde(other)]
+    Unknown,
 }
 
 /// User order update payload (type: "user_order").
@@ -246,5 +250,37 @@ mod tests {
                 assert_eq!(order.expiration_ts_ms, Some(3000));
             }
         }
+    }
+
+    /// Every published reason has its own variant; a future one must not fail
+    /// the whole `user_order` frame.
+    #[test]
+    fn last_update_reason_covers_published_values_and_tolerates_new_ones() {
+        let published = [
+            ("Decrease", WsLastUpdateReason::Decrease),
+            ("Amend", WsLastUpdateReason::Amend),
+            ("MarginCancel", WsLastUpdateReason::MarginCancel),
+            ("SelfTradeCancel", WsLastUpdateReason::SelfTradeCancel),
+            ("ExpiryCancel", WsLastUpdateReason::ExpiryCancel),
+            ("CloseCancel", WsLastUpdateReason::CloseCancel),
+            ("HaltCancel", WsLastUpdateReason::HaltCancel),
+            ("Trade", WsLastUpdateReason::Trade),
+            (
+                "PostOnlyCrossCancel",
+                WsLastUpdateReason::PostOnlyCrossCancel,
+            ),
+            ("ReduceOnlyCancel", WsLastUpdateReason::ReduceOnlyCancel),
+            (
+                "SettlementBoundsCancel",
+                WsLastUpdateReason::SettlementBoundsCancel,
+            ),
+        ];
+        for (wire, expected) in published {
+            let parsed: WsLastUpdateReason =
+                serde_json::from_value(serde_json::Value::from(wire)).unwrap();
+            assert_eq!(parsed, expected, "{wire}");
+        }
+        let parsed: WsLastUpdateReason = serde_json::from_str("\"SomeFutureCancel\"").unwrap();
+        assert_eq!(parsed, WsLastUpdateReason::Unknown);
     }
 }

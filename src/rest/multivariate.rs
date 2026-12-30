@@ -66,17 +66,31 @@ pub struct MultivariateEventCollection {
     pub close_date: String,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub associated_events: Vec<AssociatedEvent>,
+    /// Still returned (and `required` in the spec); empty when omitted.
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
+    #[deprecated(note = "use associated_events")]
     pub associated_event_tickers: Vec<String>,
-    pub is_ordered: bool,
-    pub is_single_market_per_event: bool,
-    pub is_all_yes: bool,
+    /// Always `false`; combo legs can be submitted in any order.
+    #[serde(default)]
+    #[deprecated(note = "legacy field, always false")]
+    pub is_ordered: Option<bool>,
+    #[serde(default)]
+    #[deprecated(note = "always false; read each associated event's size_min/size_max")]
+    pub is_single_market_per_event: Option<bool>,
+    #[serde(default)]
+    #[deprecated(note = "always false; read each associated event's is_yes_only")]
+    pub is_all_yes: Option<bool>,
     pub size_min: i32,
     pub size_max: i32,
     pub functional_description: String,
     pub price_level_structure: String,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub price_ranges: Vec<PriceRange>,
+    /// Number of selected legs that may lose while a combo from this
+    /// collection still pays Yes (`0` is a standard collection). Omitted only
+    /// when the rule cannot be read: `None` does not mean standard.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default, flatten)]
     pub extra: Map<String, Value>,
 }
@@ -195,5 +209,44 @@ impl KalshiRestClient {
             }
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    #[allow(deprecated)]
+    fn collection_reads_leg_misses_and_tolerates_dropped_legacy_flags() {
+        let mut value = json!({
+            "collection_ticker": "KXMVE", "series_ticker": "KXMVE", "title": "t",
+            "description": "d", "open_date": "2026-01-01T00:00:00Z",
+            "close_date": "2027-01-01T00:00:00Z", "associated_events": [],
+            "associated_event_tickers": ["E"], "is_ordered": false,
+            "is_single_market_per_event": false, "is_all_yes": false,
+            "size_min": 2, "size_max": 7, "functional_description": "f",
+            "price_level_structure": "linear_cent", "price_ranges": [],
+            "allowed_leg_misses": 2
+        });
+        let collection: MultivariateEventCollection =
+            serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(collection.allowed_leg_misses, Some(2));
+        assert_eq!(collection.is_ordered, Some(false));
+
+        let object = value.as_object_mut().unwrap();
+        for key in [
+            "associated_event_tickers",
+            "is_ordered",
+            "is_single_market_per_event",
+            "is_all_yes",
+            "allowed_leg_misses",
+        ] {
+            object.remove(key);
+        }
+        let collection: MultivariateEventCollection = serde_json::from_value(value).unwrap();
+        assert!(collection.is_all_yes.is_none() && collection.allowed_leg_misses.is_none());
+        assert!(collection.associated_event_tickers.is_empty());
     }
 }

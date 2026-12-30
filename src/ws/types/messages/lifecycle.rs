@@ -2,7 +2,12 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 
-/// Market lifecycle message (type: "market_lifecycle_v2")
+/// Market lifecycle message (type: "market_lifecycle_v2").
+///
+/// Also the payload of `multivariate_market_lifecycle` and
+/// `cover_market_lifecycle`, whose schemas are subsets of this one. Cover
+/// markets (`KXRFQ…`) never carry `additional_metadata`; read their title,
+/// rules and strike from `GET /markets/{ticker}`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WsMarketLifecycleV2 {
     pub market_ticker: String,
@@ -367,6 +372,67 @@ impl<'a> WsEventFeeUpdateRef<'a> {
             event_ticker: self.event_ticker.into_owned(),
             fee_type_override: self.fee_type_override.map(Cow::into_owned),
             fee_multiplier_override: self.fee_multiplier_override,
+        }
+    }
+}
+
+/// Event finalized message (type: "event_finalized").
+///
+/// Delivered on the `market_lifecycle_v2` channel once every market in an
+/// event has settled, after the `settled` message for the event's last market.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalized {
+    pub event_ticker: String,
+    /// Unix seconds; equals the `settled_ts` of the last market's `settled` message.
+    pub finalized_ts: i64,
+}
+
+/// Event finalized message (type: "event_finalized").
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsEventFinalizedRef<'a> {
+    #[serde(borrow)]
+    pub event_ticker: Cow<'a, str>,
+    pub finalized_ts: i64,
+}
+
+impl<'a> WsEventFinalizedRef<'a> {
+    pub fn into_owned(self) -> WsEventFinalized {
+        WsEventFinalized {
+            event_ticker: self.event_ticker.into_owned(),
+            finalized_ts: self.finalized_ts,
+        }
+    }
+}
+
+/// Milestone updated message (type: "milestone_updated").
+///
+/// Delivered best-effort on the `market_lifecycle_v2` channel when a public
+/// field of an existing milestone changes. `milestone` is the complete public
+/// object returned by `GET /milestones/{milestone_id}` at this revision; it is
+/// kept as a JSON map so REST-side schema growth cannot fail the stream.
+/// Order revisions by `last_updated_ts_us` (Unix microseconds).
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdated {
+    pub milestone_id: String,
+    pub last_updated_ts_us: i64,
+    pub milestone: Map<String, Value>,
+}
+
+/// Milestone updated message (type: "milestone_updated").
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsMilestoneUpdatedRef<'a> {
+    #[serde(borrow)]
+    pub milestone_id: Cow<'a, str>,
+    pub last_updated_ts_us: i64,
+    pub milestone: Map<String, Value>,
+}
+
+impl<'a> WsMilestoneUpdatedRef<'a> {
+    pub fn into_owned(self) -> WsMilestoneUpdated {
+        WsMilestoneUpdated {
+            milestone_id: self.milestone_id.into_owned(),
+            last_updated_ts_us: self.last_updated_ts_us,
+            milestone: self.milestone,
         }
     }
 }

@@ -25,7 +25,11 @@ async fn test_get_balance() {
 
     // Balance fields should exist (may be 0)
     assert!(resp.balance >= 0);
-    assert!(resp.portfolio_value >= 0);
+    assert!(
+        resp.portfolio_value_dollars
+            .as_deref()
+            .is_none_or(|value| value.parse::<f64>().is_ok())
+    );
     assert!(resp.updated_ts > 0);
 }
 
@@ -205,7 +209,11 @@ async fn test_get_portfolio_total_resting_order_value() {
     .expect("timeout");
 
     match resp {
-        Ok(resp) => assert!(resp.total_resting_order_value >= 0),
+        Ok(resp) => assert!(
+            resp.total_resting_order_value_dollars
+                .as_deref()
+                .is_none_or(|value| value.parse::<f64>().is_ok())
+        ),
         Err(KalshiError::Http {
             status, api_error, ..
         }) => {

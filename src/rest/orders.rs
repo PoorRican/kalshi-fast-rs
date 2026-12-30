@@ -74,11 +74,11 @@ pub struct Order {
     pub user_id: String,
     pub client_order_id: String,
     pub ticker: String,
-    /// Deprecated by the API; use `outcome_side` or `book_side`.
     #[serde(default)]
+    #[deprecated(note = "use outcome_side or book_side")]
     pub side: Option<YesNo>,
-    /// Deprecated by the API; use `outcome_side` or `book_side`.
     #[serde(default)]
+    #[deprecated(note = "use outcome_side or book_side")]
     pub action: Option<BuySell>,
     /// Normalized outcome side (yes | no).
     pub outcome_side: YesNo,
@@ -697,6 +697,64 @@ impl KalshiRestClient {
     }
 }
 
+/// How much one market's fills count toward order group limits for a
+/// subaccount. Markets left at the default of 1 are not listed.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OrderGroupMultiplier {
+    pub market_ticker: String,
+    pub subaccount_number: u32,
+    /// Contracts added to the group's rolling 15-second total per contract
+    /// matched in this market (0..=10,000). `0` exempts the market.
+    pub multiplier: u32,
+    pub exchange_index: i32,
+    pub last_updated_ts: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetOrderGroupMultipliersResponse {
+    #[serde(deserialize_with = "deserialize_null_as_empty_vec")]
+    pub order_group_multipliers: Vec<OrderGroupMultiplier>,
+}
+
+/// `PUT /portfolio/order_group_multipliers` body. Prediction markets only.
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateOrderGroupMultiplierRequest {
+    pub market_ticker: String,
+    /// `1` restores the default and `0` exempts the market.
+    pub multiplier: u32,
+}
+
+impl KalshiRestClient {
+    /// List order group multipliers. `subaccount: None` covers all subaccounts.
+    pub async fn get_order_group_multipliers(
+        &self,
+        subaccount: Option<u32>,
+    ) -> Result<GetOrderGroupMultipliersResponse, KalshiError> {
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::GET, &path, Some(&params), Option::<&()>::None, true)
+            .await
+    }
+
+    /// Set a market's multiplier for a subaccount (`None` defaults to 0, the
+    /// primary). Applies to later fills and is cleared when the market settles.
+    pub async fn update_order_group_multiplier(
+        &self,
+        subaccount: Option<u32>,
+        body: UpdateOrderGroupMultiplierRequest,
+    ) -> Result<EmptyResponse, KalshiError> {
+        if body.multiplier > 10_000 {
+            return Err(KalshiError::InvalidParams(
+                "PUT /portfolio/order_group_multipliers: multiplier must be 0..=10000".to_string(),
+            ));
+        }
+        let path = Self::full_path("/portfolio/order_group_multipliers");
+        let params = SubaccountOnlyQuery { subaccount };
+        self.send(Method::PUT, &path, Some(&params), Some(&body), true)
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -783,5 +841,30 @@ mod tests {
         assert_eq!(group.orders, ["order-1", "order-2"]);
         assert_eq!(group.contracts_limit_fp.as_deref(), Some("100.00"));
         assert_eq!(group.exchange_index, Some(2));
+    }
+
+    #[test]
+    fn order_group_multipliers_round_trip() {
+        let response: GetOrderGroupMultipliersResponse = serde_json::from_value(json!({
+            "order_group_multipliers": [{
+                "market_ticker": "KXHIGHNY-26DEC31-T60", "subaccount_number": 0,
+                "multiplier": 0, "exchange_index": 0,
+                "last_updated_ts": "2026-12-17T00:00:00Z"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(response.order_group_multipliers[0].multiplier, 0);
+        assert!(
+            serde_json::from_value::<GetOrderGroupMultipliersResponse>(json!({})).is_err(),
+            "order_group_multipliers is required"
+        );
+        let body = UpdateOrderGroupMultiplierRequest {
+            market_ticker: "M".into(),
+            multiplier: 10_000,
+        };
+        assert_eq!(
+            serde_json::to_value(body).unwrap(),
+            json!({"market_ticker": "M", "multiplier": 10000})
+        );
     }
 }

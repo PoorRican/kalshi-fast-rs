@@ -16,7 +16,15 @@ AsyncAPI `info.version`; the snapshot date matters.
   Deprecated unnested quote-detail aliases are deliberately replaced by the
   canonical RFQ-scoped operations; retired order mutations, announcements and
   multivariate lookups are removed rather than shimmed.
-- The November 2 snapshot includes November 5 and TBD changelog entries.
+- REST uses two origins: `rest_read_origin` for every `GET` and `rest_origin`
+  for writes. The dedicated trading hosts answer `GET` with `410 Gone`
+  (`read_endpoint_moved`) from 2026-12-28 in demo and 2027-01-14 in
+  production. The OpenAPI still lists only the trading host as its server;
+  use `KalshiEnvironment::with_rest_origin` for a shared host or one private
+  endpoint.
+- The December 30 snapshot includes December 31, January 7, January 14 and TBD
+  changelog entries (Perps pre-open sessions, the `auction` channel, stock
+  confirmation rejections, concert markets).
   Published parsing/subscription support is not evidence of their live rollout.
   [Settlement floors](https://docs.kalshi.com/getting_started/settlement_bounds.md)
   are explicitly not live yet; their metadata does not authorize floor trading.
@@ -61,8 +69,51 @@ AsyncAPI `info.version`; the snapshot date matters.
   `#[deprecated]`, even where the spec lists them as required, so their eventual
   removal is not a second break. Perps ignores `exchange_index`; order groups can
   hold orders on any Perps market.
-- Fill/order-only `warp-ws` hosts are documented in prose, not the AsyncAPI;
-  `KalshiEnvironment::warp_ws_url()` is a convenience, not a spec-derived value.
+- The same rule covers the whole-cent `portfolio_value`,
+  `total_resting_order_value`, settlement `revenue`/`value`, REST
+  `side`/`action`/`taker_side`, event `category`, and the collection flags
+  `is_ordered`/`is_single_market_per_event`/`is_all_yes`. The replacement
+  `_dollars` fields are on every response but not `required`, so they are
+  `Option`. `GetEventResponse::markets` and `associated_event_tickers` stay
+  `Vec` (empty when omitted) with `#[deprecated]`.
+- The OpenAPI flags `Market.title` and `subtitle` as deprecated without a
+  changelog entry or named replacement; production still returns `title`. They
+  carry `#[deprecated]` because the YAML is authoritative for shape.
+- `CreateRFQRequest::target_cost_centi_cents` is deprecated upstream but only
+  documented as such: a struct literal must name it, so `#[deprecated]` would
+  warn on every construction.
+- `allowed_leg_misses` is omitted when a combo's rule is unknown; `None` on a
+  combo market, RFQ or collection does not mean a standard combo.
+- Amend requests keep `price` required. The December 10 changelog entry made it
+  optional; the December 24 entry and the YAML require both `count` and `price`.
+- The changelog says the specs will declare errors under an `error` object;
+  the YAML still declares the flat `ErrorResponse`. The client accepts both.
+- Perps corporate-action `adjust_mark_price` and `halts_trading` are `required`
+  in the YAML but were absent from production on 2026-12-30 (rollout dated
+  December 31), so they are `Option`. Schedule `next_pre_open_ts`/`pre_open`
+  and payment-history `subaccount_number` are required-but-nullable. Margin
+  candlestick asks are required-but-null when the book had no asks.
+- REST enums touched in this refresh (payment type, transfer status, margin
+  market status, margin subaccount type, corporate action status) decode
+  unpublished values as `Unknown` instead of failing the response.
+- `MarginOrderQuery` and `GetMarginMarketsParams` convert from the earlier
+  `Option<u32>` / `Option<MarginMarketStatus>` arguments. `instrument_type`
+  defaults to `future`; swaps wallets are created by Kalshi.
+- `ebattle_scores` subscriptions start empty and their match filter is not
+  replayed on reconnect: resend `subscribe_matches` after
+  `WsEvent::Reconnected`. `msg.data` stays a JSON-encoded string, and
+  `milestone_updated.milestone` is kept as a JSON map.
+- `cover_market_lifecycle` reuses the lifecycle message type and never carries
+  `additional_metadata`. Perps `exchange_status` carries only the flag that
+  changed; an absent flag is unchanged, not false.
+- Perps WebSocket `is_pre_open` defaults to false when absent (TBD rollout).
+  The Perps AsyncAPI `subaccountType` has no `swaps`, and its
+  `lastUpdateReason` keeps `CloseCancel`/`HaltCancel`, unlike the REST enum.
+- Fill/order-only user hosts (`user-ws`, `margin-user-ws`) are documented in
+  prose, not the AsyncAPI; `KalshiEnvironment::user_ws_url()` is a convenience,
+  not a spec-derived value. The `warp-ws` helpers are `#[deprecated]`.
+- `X-RateLimit-*` response headers and `X-Retry-After` are not surfaced; 429
+  retries use `Retry-After` when present and otherwise exponential backoff.
 
 ## Subscription semantics
 
@@ -87,13 +138,14 @@ and authenticated subscriptions exercise the exchange independently; offline
 tests and schema alignment do not prove production deployment or write-path
 qualification. Never use `--all-features` as an offline test command.
 
-The November 2 refresh directly exercised public demo REST market, event,
-series, multi-orderbook, trade, event-fee-change and historical-cutoff reads.
-It also replayed 45 published event-contract and 3 published margin server
-examples, plus 12 captured control/orderbook frames. Published-example replay
-is not live-feed qualification.
+The December 30 refresh decoded unauthenticated production read-host responses
+for margin markets, trades, candlesticks, schedules and corporate actions,
+combo markets, multivariate collections, incentive programs and schedules, DLP
+programs, and weather/concert availability through the crate's types. It also
+replays 49 published event-contract server examples, 28 command examples and 8
+published margin examples. Published-example replay is not live-feed
+qualification.
 
-Authenticated demo REST and WebSocket probes could not run because this
-checkout lacked `.env.test` and `test_key.pem`, with no authentication
-variables set. No order, quote, funding or administrative mutation was
+Demo hosts were unreachable from the refresh environment, and no credentials
+were present, so no demo or authenticated REST/WebSocket probe ran. No order, quote, funding or administrative mutation was
 exercised; authenticated and perps runtime qualification remains separate.

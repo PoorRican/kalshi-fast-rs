@@ -454,7 +454,10 @@ fn get_balance_response_deserializes() {
     let resp: kalshi_fast::GetBalanceResponse = serde_json::from_str(json).unwrap();
     assert_eq!(resp.balance, 100000);
     assert_eq!(resp.balance_dollars, "1000.0000");
-    assert_eq!(resp.portfolio_value, 50000);
+    #[allow(deprecated)]
+    let legacy_value = resp.portfolio_value;
+    assert_eq!(legacy_value, Some(50000));
+    assert!(resp.portfolio_value_dollars.is_none());
     assert_eq!(resp.updated_ts, 1700000000);
 }
 
@@ -543,6 +546,7 @@ fn get_events_response_deserializes_with_milestones() {
     assert_eq!(resp.milestones[0].milestone_type.as_deref(), Some("debate"));
 }
 
+#[allow(deprecated)]
 #[test]
 fn get_event_response_deserializes_rich_schema_fields() {
     let mut event = event_fixture();
@@ -764,7 +768,8 @@ fn get_positions_response_deserializes() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": true
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -795,7 +800,8 @@ fn positions_page_from_response() {
             "realized_pnl_dollars": "1.1100",
             "exchange_index": 0,
             "fees_paid_dollars": "0.2200",
-            "last_updated_ts": "2026-04-16T12:00:00Z"
+            "last_updated_ts": "2026-04-16T12:00:00Z",
+            "netting_enabled": true
         }],
         "event_positions": [{
             "event_ticker": "EVT-1",
@@ -1260,6 +1266,7 @@ fn event_data_deserializes_with_partial_product_metadata() {
     );
 }
 
+#[allow(deprecated)]
 #[test]
 fn get_event_response_deserializes_nested_event_markets() {
     let mut event = event_fixture();
@@ -1424,12 +1431,14 @@ fn settlements_deserialize_current_schema() {
     let current: kalshi_fast::GetSettlementsResponse = serde_json::from_str(json).unwrap();
     assert_eq!(current.settlements[0].yes_total_cost_dollars, "0.5500");
     assert_eq!(current.settlements[0].no_total_cost_dollars, "0.0000");
-    assert_eq!(current.settlements[0].revenue, 100);
+    #[allow(deprecated)]
+    let legacy = (current.settlements[0].revenue, current.settlements[0].value);
+    assert_eq!(legacy, (Some(100), Some(99)));
+    assert!(current.settlements[0].revenue_dollars.is_none());
     assert_eq!(
         current.settlements[0].market_result,
         kalshi_fast::SettlementResult::Scalar
     );
-    assert_eq!(current.settlements[0].value, Some(99));
 }
 
 #[test]

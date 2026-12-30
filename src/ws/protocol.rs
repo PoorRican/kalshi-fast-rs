@@ -259,12 +259,16 @@ impl WsProtocol for EventContractProtocol {
     }
 
     fn records_update(update: &Self::UpdateParams) -> bool {
-        !matches!(
-            update.action,
-            crate::ws::types::WsUpdateAction::GetSnapshot
-                | crate::ws::types::WsUpdateAction::Indexlist
-                | crate::ws::types::WsUpdateAction::UnderlyingList
-        )
+        // The subscribe command cannot seed an eBattle match filter, so match
+        // actions have no replayable state: a resubscribed `ebattle_scores`
+        // stream is empty until the caller sends `subscribe_matches` again.
+        !update.action.is_match_action()
+            && !matches!(
+                update.action,
+                crate::ws::types::WsUpdateAction::GetSnapshot
+                    | crate::ws::types::WsUpdateAction::Indexlist
+                    | crate::ws::types::WsUpdateAction::UnderlyingList
+            )
     }
 
     fn merge_subscribe(active: &mut Self::SubscribeParams, incoming: Self::SubscribeParams) {
