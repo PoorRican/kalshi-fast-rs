@@ -9,6 +9,9 @@ pub enum WsChannelV2 {
     Trade,
     MarketLifecycleV2,
     MultivariateMarketLifecycle,
+    /// Lifecycle of on-request cover markets (tickers starting with `KXRFQ`),
+    /// which `market_lifecycle_v2` leaves out. Takes no market filter.
+    CoverMarketLifecycle,
     OrderbookDelta,
     Fill,
     MarketPositions,
@@ -20,6 +23,10 @@ pub enum WsChannelV2 {
     #[serde(rename = "cfbenchmarks_value_5hz")]
     CfbenchmarksValue5hz,
     PythValue,
+    /// Live eSoccer/eFootball and eBasketball scores. A new subscription is
+    /// empty until `subscribe_matches` is sent via `update_subscription`.
+    /// Public access is temporary and can return to individual approval.
+    EbattleScores,
 }
 impl WsChannelV2 {
     pub fn as_str(self) -> &'static str {
@@ -28,6 +35,8 @@ impl WsChannelV2 {
             Self::Trade => "trade",
             Self::MarketLifecycleV2 => "market_lifecycle_v2",
             Self::MultivariateMarketLifecycle => "multivariate_market_lifecycle",
+            Self::CoverMarketLifecycle => "cover_market_lifecycle",
+            Self::EbattleScores => "ebattle_scores",
             Self::OrderbookDelta => "orderbook_delta",
             Self::Fill => "fill",
             Self::MarketPositions => "market_positions",
@@ -52,6 +61,7 @@ impl WsChannelV2 {
                 | Self::CfbenchmarksValue
                 | Self::CfbenchmarksValue5hz
                 | Self::PythValue
+                | Self::EbattleScores
         )
     }
 }
@@ -87,5 +97,14 @@ mod tests {
         assert!(!WsChannelV2::Ticker.is_private());
         assert!(!WsChannelV2::Trade.is_private());
         assert!(!WsChannelV2::MarketLifecycleV2.is_private());
+        assert!(!WsChannelV2::CoverMarketLifecycle.is_private());
+        assert!(WsChannelV2::EbattleScores.is_private());
+        for (channel, wire) in [
+            (WsChannelV2::CoverMarketLifecycle, "cover_market_lifecycle"),
+            (WsChannelV2::EbattleScores, "ebattle_scores"),
+        ] {
+            assert_eq!(channel.as_str(), wire);
+            assert_eq!(serde_json::to_value(channel).unwrap(), wire);
+        }
     }
 }

@@ -91,6 +91,10 @@ pub struct RFQ {
     pub mve_collection_ticker: Option<String>,
     #[serde(default, deserialize_with = "deserialize_null_as_empty_vec")]
     pub mve_selected_legs: Vec<MveSelectedLeg>,
+    /// For an RFQ on a combo: selected legs that may lose while it still pays
+    /// Yes. A combo without it has no known rule and quotes on it are refused.
+    #[serde(default)]
+    pub allowed_leg_misses: Option<u32>,
     #[serde(default)]
     pub rest_remainder: Option<bool>,
     #[serde(default)]
@@ -161,6 +165,31 @@ pub struct CreateQuoteRequest {
     pub post_only: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subaccount: Option<u32>,
+    /// Must equal the RFQ's `allowed_leg_misses` when that is above `0`
+    /// (otherwise `allowed_leg_misses_required` / `_mismatch`). Not needed
+    /// for standard combos and single markets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed_leg_misses: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct QuoteCounts {
+    pub accepted_count: u64,
+    /// Confirmed quotes, apart from any in `penalized_count`.
+    pub confirmed_count: u64,
+    /// Quotes cancelled in a way that counts toward the quote timeout.
+    pub penalized_count: u64,
+}
+
+/// Counts over the caller's latest 10,000 accepted quotes.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct GetQuoteStatsResponse {
+    pub single: QuoteCounts,
+    /// An accepted batch quote counts once.
+    pub batch: QuoteCounts,
+    /// Omitted if there has been no burst.
+    #[serde(default)]
+    pub last_burst_started_ts: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -422,6 +451,20 @@ impl KalshiRestClient {
             .await
     }
 
+    /// Accepted, confirmed and penalized quote counts over the caller's
+    /// latest 10,000 accepted quotes, and when the latest quote burst began.
+    pub async fn get_quote_stats(&self) -> Result<GetQuoteStatsResponse, KalshiError> {
+        let path = Self::full_path("/communications/quotes/stats");
+        self.send(
+            Method::GET,
+            &path,
+            Option::<&()>::None,
+            Option::<&()>::None,
+            true,
+        )
+        .await
+    }
+
     pub async fn create_quote(
         &self,
         body: CreateQuoteRequest,
@@ -647,8 +690,11 @@ mod tests {
             rest_remainder: true,
             post_only: Some(true),
             subaccount: None,
+            allowed_leg_misses: Some(1),
         };
-        assert_eq!(serde_json::to_value(quote).unwrap()["post_only"], true);
+        let quote = serde_json::to_value(quote).unwrap();
+        assert_eq!(quote["post_only"], true);
+        assert_eq!(quote["allowed_leg_misses"], 1);
     }
 
     #[test]

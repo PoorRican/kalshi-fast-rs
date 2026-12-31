@@ -23,8 +23,9 @@ pub struct WsTicker {
     /// See `docs/spec-parity.md`.
     #[serde(default)]
     pub ts_ms: Option<i64>,
+    /// RFC 3339 event time with up to six fractional digits. Un-deprecated
+    /// by Kalshi on 2026-12-31; optional because earlier frames omit it.
     #[serde(default)]
-    #[deprecated(note = "use ts_ms")]
     pub time: Option<String>,
 }
 
@@ -65,7 +66,6 @@ pub struct WsTickerRef<'a> {
         borrow,
         deserialize_with = "super::deserialize_borrowed_option"
     )]
-    #[deprecated(note = "use ts_ms")]
     pub time: Option<Cow<'a, str>>,
 }
 

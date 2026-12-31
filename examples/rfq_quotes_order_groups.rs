@@ -62,6 +62,8 @@ async fn main() -> anyhow::Result<()> {
             rest_remainder: true,
             post_only: None,
             subaccount: None,
+            // Echo `rfq.allowed_leg_misses` when quoting a combo that allows leg misses.
+            allowed_leg_misses: None,
         })
         .await?;
     println!("created quote_id={}", quote.id);

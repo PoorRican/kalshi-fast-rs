@@ -63,7 +63,8 @@ pub struct WsOrderbookDelta {
     pub client_order_id: Option<String>,
     #[serde(default)]
     pub subaccount: Option<i64>,
-    #[deprecated(note = "spec marks this as deprecated, yet optional. use ts_ms instead")]
+    /// RFC 3339 update time with up to six fractional digits (microseconds).
+    /// Optional in the spec; `ts_ms` is the millisecond form.
     #[serde(default)]
     pub ts: Option<String>,
     #[serde(default)]
@@ -127,7 +128,6 @@ pub struct WsOrderbookDeltaRef<'a> {
     pub client_order_id: Option<Cow<'a, str>>,
     #[serde(default)]
     pub subaccount: Option<i64>,
-    #[deprecated(note = "spec marks this as deprecated, yet optional. use ts_ms instead")]
     #[serde(
         default,
         borrow,

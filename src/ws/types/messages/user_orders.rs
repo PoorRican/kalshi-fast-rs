@@ -45,13 +45,13 @@ pub struct WsUserOrder {
     pub client_order_id: String,
     pub order_group_id: Option<String>,
     pub self_trade_prevention_type: Option<SelfTradePreventionType>,
-    #[deprecated(note = "use created_ts_ms instead")]
+    /// RFC 3339 with up to six fractional digits. `created_time`,
+    /// `last_update_time` and `expiration_time` were un-deprecated by Kalshi
+    /// on 2026-12-31; they stay optional because earlier frames omit them.
     #[serde(default)]
     pub created_time: Option<String>,
-    #[deprecated(note = "use last_updated_ts_ms instead")]
     #[serde(default)]
     pub last_update_time: Option<String>,
-    #[deprecated(note = "use expiration_ts_ms instead")]
     #[serde(default)]
     pub expiration_time: Option<String>,
     pub expiration_ts_ms: Option<i64>,
@@ -106,21 +106,18 @@ pub struct WsUserOrderRef<'a> {
     )]
     pub order_group_id: Option<Cow<'a, str>>,
     pub self_trade_prevention_type: Option<SelfTradePreventionType>,
-    #[deprecated(note = "use created_ts_ms instead")]
     #[serde(
         default,
         borrow,
         deserialize_with = "super::deserialize_borrowed_option"
     )]
     pub created_time: Option<Cow<'a, str>>,
-    #[deprecated(note = "use last_updated_ts_ms instead")]
     #[serde(
         default,
         borrow,
         deserialize_with = "super::deserialize_borrowed_option"
     )]
     pub last_update_time: Option<Cow<'a, str>>,
-    #[deprecated(note = "use expiration_ts_ms instead")]
     #[serde(
         default,
         borrow,

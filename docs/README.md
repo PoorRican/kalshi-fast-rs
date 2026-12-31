@@ -3,8 +3,10 @@
 ## Spec Notes
 - Spec notes: `docs/spec-parity.md`
 
-The unreleased `0.11.0` refresh is source-breaking (deprecated `no_sub_title` and
-Perps `exchange_index` are now optional and `#[deprecated]`) on top of the `0.10.0` cutover. The
+The unreleased `0.12.0` refresh is source-breaking on top of `0.11.0`: REST `GET`
+requests are routed to `KalshiEnvironment::rest_read_origin` (a new public field),
+removed market fields are gone, and integer-cent portfolio fields are optional and
+`#[deprecated]` in favour of their `_dollars` counterparts. The
 compatibility tuple in [`CHANGELOG.md`](../CHANGELOG.md) records the exact
 published Predictions and perps specifications, rather than treating the crate
 version or unchanged AsyncAPI version as a freshness signal.
@@ -88,6 +90,22 @@ future default flip followed by removal of the flag. Existing NO-leg consumers
 must coordinate their conversion and persisted data regime before opting in.
 Likewise, `update_interval_ms` remains opt-in; accepting its published schema
 does not establish that its future-dated rollout has occurred.
+
+## Migrating from 0.11
+
+- `KalshiEnvironment` struct literals need `rest_read_origin`. `demo()` and
+  `production()` set it to the `external-api-read` host; use
+  `.with_rest_origin(url)` to send every method to one origin.
+- Read `portfolio_value_dollars`, `revenue_dollars`, `value_dollars` and
+  `total_resting_order_value_dollars` instead of the integer-cent fields,
+  which are now `Option` and `#[deprecated]`.
+- `Market::expiration_time` is gone; read `latest_expiration_time`.
+- `get_margin_markets(Some(status))` becomes
+  `get_margin_markets(GetMarginMarketsParams { status: Some(status), ..Default::default() })`.
+- Add `allowed_leg_misses` to `CreateQuoteRequest` and `match_ids` to
+  `WsUpdateSubscriptionParamsV2` literals, and handle the new enum variants
+  listed in the changelog.
+- Replace `warp_ws_url()` with `user_ws_url()`.
 
 ## Migrating from 0.9
 
